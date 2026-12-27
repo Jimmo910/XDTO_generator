@@ -92,7 +92,8 @@ class Model(unittest.TestCase):
             cases = variants.specs(self.model, kind, kind + "_1", self.rules)
             inners = [c["value"]["inner"] for c in cases
                       if c.get("property") == "Type"]
-            self.assertTrue(any("v8:ValueStorage" in s for s in inners), kind)
+            self.assertFalse(any("v8:ValueStorage" in s for s in inners),
+                             kind)
             self.assertTrue(
                 any("<v8:TypeSet>cfg:CatalogRef</v8:TypeSet>" in s
                     for s in inners), kind)
@@ -111,8 +112,8 @@ class Model(unittest.TestCase):
                 parent_name=parent_kind + "_1", rules=self.rules)
             inners = [c["value"]["inner"] for c in cases
                       if c.get("property") == "Type"]
-            self.assertTrue(any("v8:ValueStorage" in s for s in inners),
-                            parent_kind)
+            self.assertFalse(any("v8:ValueStorage" in s for s in inners),
+                             parent_kind)
             self.assertTrue(
                 any("<v8:TypeSet>cfg:CatalogRef</v8:TypeSet>" in s
                     for s in inners), parent_kind)
@@ -129,7 +130,8 @@ class Model(unittest.TestCase):
         defined = variants.specs(self.model, "DefinedType", "DT_1", self.rules)
         dt_inners = [c["value"]["inner"] for c in defined
                      if c.get("property") == "Type"]
-        self.assertTrue(any("v8:ValueStorage" in s for s in dt_inners))
+        self.assertTrue(any("cfg:CatalogRef" in s for s in dt_inners))
+        self.assertFalse(any("v8:ValueStorage" in s for s in dt_inners))
         self.assertFalse(any("<v8:TypeSet>" in s for s in dt_inners))
         dt_limited = [c for c in variants.specs(
             self.model, "DefinedType", "DT_1", self.rules, limit=1)
