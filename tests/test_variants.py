@@ -500,6 +500,24 @@ class CatalogClassification(unittest.TestCase):
             ["property:Global=true",
              "standard:StandardAttributes.Description.Length=20"])
 
+    def test_self_reference_uses_base_name(self):
+        specs = [
+            {"property": None, "name": "Base"},
+            {"property": "InputByString", "name": "Variant1",
+             "synonym": {"value": "self"},
+             "overrides": [("InputByString", {
+                 "attrs": {},
+                 "inner": "<xr:Field>Catalog.Variant1.StandardAttribute.Code"
+                          "</xr:Field>"})]},
+        ]
+        with mock.patch.object(
+                variant_catalog.variants, "specs", return_value=specs):
+            cases, _ = variant_catalog.property_cases(
+                None, "Catalog", "Base", rules={})
+        value = cases[0]["overrides"][0]["value"]["inner"]
+        self.assertIn("Catalog.Base.StandardAttribute.Code", value)
+        self.assertNotIn("Variant1", value)
+
     def test_standard_family_opt_in(self):
         self.assertFalse(
             variant_catalog.family_requested(None, "standard"))

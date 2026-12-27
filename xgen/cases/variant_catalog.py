@@ -98,6 +98,21 @@ def family_requested(family_filter: str | None, family: str) -> bool:
                       if item.strip()}
 
 
+def _replace_text(value, old: str, new: str):
+    if not old or old == new:
+        return value
+    if isinstance(value, str):
+        return value.replace(old, new)
+    if isinstance(value, dict):
+        return {key: _replace_text(item, old, new)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replace_text(item, old, new) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_replace_text(item, old, new) for item in value)
+    return value
+
+
 def property_cases(model, kind: str, base_name: str, *,
                    rules: dict | None = None,
                    limit: int | None = None,
@@ -133,7 +148,8 @@ def property_cases(model, kind: str, base_name: str, *,
             excluded.append(_excluded(
                 prop, family, "значение совпадает с базовым", described))
             continue
-        overrides = _overrides(spec)
+        overrides = _replace_text(
+            _overrides(spec), str(spec.get("name") or ""), base_name)
         if not overrides:
             excluded.append(_excluded(
                 prop, family, "нет XML-правки для кейса", described))
