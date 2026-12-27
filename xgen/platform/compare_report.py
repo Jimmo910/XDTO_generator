@@ -110,6 +110,7 @@ def parse(text: str) -> dict:
             "kind": class_names().get(kind_ru),
             "name": name,
             "state": state_of(marks),
+            "depth": depth,
             "properties": [],
         }
         if depth <= 1:

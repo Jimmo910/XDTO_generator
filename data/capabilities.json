@@ -346,6 +346,13 @@
       "evidence": "out/pair-cat/compare.json: /CompareCfg подтвердил одну дельту"
     },
     {
+      "id": "variants_mode",
+      "capability": "отдельная конфигурация на каждый вариант объекта: base/baseline-профили, дельты, variants.json, проверка платформой и кеш",
+      "status": "done",
+      "target": "xgen/variants/build.py, xgen/verify/variants.py",
+      "evidence": "VARIANTS.md; tests/test_variants.py; 8.3.27 и 8.5.1: Catalog и представители видов platform_proven"
+    },
+    {
       "id": "order_truth",
       "capability": "истина порядка — выгрузка платформы, XSD — подсказка",
       "status": "done",

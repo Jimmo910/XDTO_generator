@@ -126,8 +126,10 @@ class Domains(unittest.TestCase):
             ref_pool={"Catalog": ["Catalog.Спр"], "Document": ["Document.Док"]})
         inners = [item["inner"] for item in values.domains(
             self.model(), prop("Type", "TypeDescription"), ctx)]
-        composite = [s for s in inners if "v8:ValueStorage" in s]
+        composite = [s for s in inners
+                     if "xs:string" in s and "xs:decimal" in s]
         self.assertEqual(len(composite), 3)
+        self.assertFalse(any("v8:ValueStorage" in s for s in inners))
         self.assertIn("cfg:CatalogRef.Спр", composite[0])
         self.assertIn("cfg:DocumentRef.Док", composite[0])
         self.assertIn("<v8:TypeSet>cfg:CatalogRef</v8:TypeSet>", composite[1])
@@ -139,7 +141,8 @@ class Domains(unittest.TestCase):
             ref_pool={"Catalog": ["Catalog.Спр"], "Document": ["Document.Док"]})
         inners = [item["inner"] for item in values.domains(
             self.model(), prop("Type", "TypeDescription"), ctx)]
-        self.assertTrue(any("v8:ValueStorage" in s for s in inners))
+        self.assertTrue(any("cfg:CatalogRef.Спр" in s for s in inners))
+        self.assertFalse(any("v8:ValueStorage" in s for s in inners))
         self.assertFalse(any("<v8:TypeSet>" in s for s in inners))
 
     def test_use_all_values_context(self):
