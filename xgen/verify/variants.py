@@ -224,7 +224,7 @@ def _check_export_delta(base_export: Path, case_export: Path,
     name = document["identity"]["name"]
     kind = document["kind"]
     target_rel = "%s/%s.xml" % (collection, name)
-    ignored = {"ConfigDumpInfo.xml", "WSDefinition.xml"}
+    ignored = {"ConfigDumpInfo.xml"}
     base_files = {
         rel: data for rel, data in digest.tree_files(base_export).items()
         if rel.split("/")[-1] not in ignored
