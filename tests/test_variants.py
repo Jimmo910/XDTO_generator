@@ -191,6 +191,45 @@ class BuildInvariants(unittest.TestCase):
             gen_commands._default_target(args, "variants"),
             Path("out/variants"))
 
+    def test_presence_delta_added_child(self):
+        from xgen import children as child_nodes
+
+        kind = "Catalog"
+        base = identity.base_identity(kind)
+        child = child_nodes.child_data("Attribute", "Атрибут1", kind,
+                                       base["name"])
+        catalog = {
+            "kind": kind,
+            "collection": "Catalogs",
+            "identity": {"name": base["name"], "uuid": base["uuid"],
+                         "marker": base["marker"]},
+            "base_children": None,
+            "baselines": {"b/01": {"children": None}},
+            "cases": [{
+                "key": "child:Attribute.absent-present",
+                "family": "child",
+                "property": "Attribute.absent-present",
+                "value": "present",
+                "mode": "absent-present",
+                "baseline": "b/01",
+                "overrides": [],
+                "children": {"attributes": [child]},
+                "presence": [{"action": "add", "tag": "Attribute",
+                              "name": "Атрибут1"}],
+                "expected_status": "stored",
+            }],
+            "excluded": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = _build(Path(tmp) / "out", catalog)
+            case = doc["cases"][0]
+            self.assertEqual(case["expected_delta"][0]["change"],
+                             "child_added")
+            self.assertIsNone(case["expected_delta"][0]["xml_path"])
+            # В `_check_report` такой отчёт принимается без свойств.
+            checked = _build(Path(tmp) / "out", catalog, check=True)
+            self.assertTrue(checked["ok"])
+
     def test_profile_baseline_and_child_delta_path(self):
         from xgen import children as child_nodes
 
@@ -304,6 +343,42 @@ class ExportDeltaCheck(unittest.TestCase):
             with self.assertRaises(verify_variants.VariantsVerifyError):
                 verify_variants._check_export_delta(
                     base, case, self.document(), self.case(delta))
+
+    def test_export_delta_presence(self):
+        from xgen.verify import variants as verify_variants
+
+        base_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            '<Catalog uuid="11111111-1111-1111-1111-111111111111">'
+            '<Properties><Name>X</Name></Properties><ChildObjects/>'
+            '</Catalog></MetaDataObject>'
+        )
+        case_xml = base_xml.replace(
+            "<ChildObjects/>",
+            '<ChildObjects><Attribute uuid="22222222-2222-2222-2222-'
+            '222222222222"><Properties><Name>Атрибут1</Name>'
+            '</Properties></Attribute></ChildObjects>')
+        document = {
+            "collection": "Catalogs", "kind": "Catalog",
+            "identity": {"name": "X",
+                         "uuid": "11111111-1111-1111-1111-111111111112"},
+        }
+        delta = [{
+            "file": "Catalogs/X.xml", "xml_path": None,
+            "change": "child_added", "child_kind": "Attribute",
+            "child_name": "Атрибут1",
+            "from": None, "to": "present",
+        }]
+        with tempfile.TemporaryDirectory() as tmp:
+            base, case = Path(tmp) / "base", Path(tmp) / "case"
+            for root, text in ((base, base_xml), (case, case_xml)):
+                path = root / "Catalogs" / "X.xml"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            checked = verify_variants._check_export_delta(
+                base, case, document, {"expected_delta": delta})
+        self.assertEqual(checked["mode"], "ibcmd-export")
 
     def test_export_delta_child_path(self):
         from xgen.verify import variants as verify_variants

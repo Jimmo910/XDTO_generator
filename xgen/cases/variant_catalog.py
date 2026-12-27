@@ -12,6 +12,7 @@ import re
 
 from .. import children as child_nodes
 from .. import generate, identity, languages, values
+from ..bodies import files as body_files
 from ..errors import XgenError
 from ..render import det_uuid
 from . import bodies as body_cases
@@ -529,6 +530,87 @@ def eds_cases_for(model, kind: str, base: dict,
     return cases, excluded
 
 
+def presence_cases(model, kind: str, base: dict,
+                   base_children: dict | None, *,
+                   rules: dict, profiles: dict):
+    """Наличие детей: absent→present и 1→2."""
+    order = getattr(model, "child_object_order", lambda name: [])(kind)
+    cases, excluded = [], []
+
+    def mapping_with(child_kind: str, names: list[str]) -> dict:
+        mapping = {key: list(value)
+                   for key, value in (base_children or {}).items()}
+        mapping[child_nodes.LISTS[child_kind]] = [
+            child_nodes.child_data(
+                child_kind, name, kind, base["name"])
+            for name in names
+        ]
+        return mapping
+
+    def command_files(child_kind: str, names: list[str]) -> dict:
+        if child_kind != "Command":
+            return {}
+        template = body_files.settings()["external"]["module"]
+        return {
+            "Commands/%s/Ext/CommandModule.bsl" % name:
+                template.format(property="CommandModule", kind=kind,
+                                name="%s.%s" % (base["name"], name))
+            for name in names
+        }
+
+    for child_kind in order:
+        if child_kind not in child_nodes.LISTS:
+            continue
+        if child_kind in ("Form", "Template"):
+            excluded.append(_excluded(
+                "%s.presence" % child_kind, "child",
+                "внешний ребёнок подключается отдельным этапом"))
+            continue
+        name = child_cases.child_name(child_kind)
+        second = name + "2"
+        if not (child_kind == "Resource"
+                and kind in ("AccumulationRegister", "AccountingRegister")):
+            profile_path = "b/%02d" % (len(profiles) + 1)
+            profiles[profile_path] = {
+                "children": mapping_with(child_kind, []),
+                "target_files": command_files(child_kind, []),
+            }
+            cases.append({
+                "key": "child:%s.absent-present" % child_kind,
+                "family": "child",
+                "property": "%s.absent-present" % child_kind,
+                "value": "present",
+                "mode": "absent-present",
+                "baseline": profile_path,
+                "overrides": [],
+                "children": mapping_with(child_kind, [name]),
+                "target_files": command_files(child_kind, [name]),
+                "presence": [{"action": "add", "tag": child_kind,
+                              "name": name}],
+                "expected_status": "stored",
+            })
+        profile_path = "b/%02d" % (len(profiles) + 1)
+        profiles[profile_path] = {
+            "children": mapping_with(child_kind, [name]),
+            "target_files": command_files(child_kind, [name]),
+        }
+        cases.append({
+            "key": "child:%s.1-2" % child_kind,
+            "family": "child",
+            "property": "%s.1-2" % child_kind,
+            "value": "two",
+            "mode": "1-2",
+            "baseline": profile_path,
+            "overrides": [],
+            "children": mapping_with(child_kind, [name, second]),
+            "target_files": command_files(child_kind, [name, second]),
+            "presence": [{"action": "add", "tag": child_kind,
+                          "name": second}],
+            "expected_status": "stored",
+        })
+    return cases, excluded
+
+
 def collect(model, kind: str, *, rules: dict | None = None,
             limit: int | None = None,
             all_values: bool = False, bodies: bool = False,
@@ -561,6 +643,11 @@ def collect(model, kind: str, *, rules: dict | None = None,
         limit=limit, profiles=profiles)
     cases.extend(eds_list)
     excluded.extend(eds_excluded)
+    presence_list, presence_excluded = presence_cases(
+        model, kind, base, base_children or None, rules=rules,
+        profiles=profiles)
+    cases.extend(presence_list)
+    excluded.extend(presence_excluded)
     if bodies:
         body_list, body_excluded = body_cases_for(
             model, kind, base, config_name=config_name)

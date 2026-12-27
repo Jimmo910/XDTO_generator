@@ -173,19 +173,31 @@ def _find_child(parent, tag: str):
                 None)
 
 
+def _matches_named(item, tag: str, name: str | None) -> bool:
+    if _local(item.tag) != tag:
+        return False
+    if name is None:
+        return True
+    props = _find_child(item, "Properties")
+    node = _find_child(props, "Name") if props is not None else None
+    if node is not None and (node.text or "").strip() == name:
+        return True
+    return item.attrib.get("name") == name
+
+
 def _find_child_named(root, tag: str, name: str | None = None):
     """Найти вложенный объект по тегу и `<Properties>/<Name>`."""
     for item in root.iter():
-        if _local(item.tag) != tag:
-            continue
-        if name is None:
+        if _matches_named(item, tag, name):
             return item
-        props = _find_child(item, "Properties")
-        node = _find_child(props, "Name") if props is not None else None
-        if node is not None and (node.text or "").strip() == name:
-            return item
-        if item.attrib.get("name") == name:
-            return item
+    return None
+
+
+def _find_parent_named(root, tag: str, name: str | None = None):
+    for parent in root.iter():
+        for child in parent:
+            if _matches_named(child, tag, name):
+                return parent
     return None
 
 
@@ -291,7 +303,8 @@ def _derived_xml(kind: str, declared: list[str]) -> dict[str, str]:
 
 def _object_delta(base_bytes: bytes, case_bytes: bytes, kind: str,
                   declared: list[dict], target_file: str,
-                  derived: dict[str, str] | None = None) -> list[dict]:
+                  derived: dict[str, str] | None = None,
+                  presence: list[dict] | None = None) -> list[dict]:
     """Проверить, что объект изменился только в объявленных свойствах."""
     try:
         base_root = ET.fromstring(base_bytes.decode("utf-8-sig"))
@@ -300,6 +313,7 @@ def _object_delta(base_bytes: bytes, case_bytes: bytes, kind: str,
         raise VariantsBuildError("не разобран XML %s: %s"
                                  % (target_file, error)) from error
     derived = derived or {}
+    presence = presence or []
     base_obj = _find_child(base_root, kind)
     case_obj = _find_child(case_root, kind)
     if base_obj is None or case_obj is None:
@@ -321,6 +335,30 @@ def _object_delta(base_bytes: bytes, case_bytes: bytes, kind: str,
     for override, _, _ in targets:
         _detach(base_obj_copy, override)
         _detach(case_obj_copy, override)
+    for operation in presence:
+        action = operation["action"]
+        tag, name = operation["tag"], operation["name"]
+        if action == "add":
+            if _find_child_named(base_obj_copy, tag, name) is not None:
+                raise VariantsBuildError(
+                    "ребёнок %s.%s уже есть в baseline" % (tag, name))
+            parent = _find_parent_named(case_obj_copy, tag, name)
+            if parent is None:
+                raise VariantsBuildError(
+                    "нет добавленного ребёнка %s.%s" % (tag, name))
+            parent.remove(_find_child_named(case_obj_copy, tag, name))
+        elif action == "remove":
+            if _find_child_named(case_obj_copy, tag, name) is not None:
+                raise VariantsBuildError(
+                    "ребёнок %s.%s остался в варианте" % (tag, name))
+            parent = _find_parent_named(base_obj_copy, tag, name)
+            if parent is None:
+                raise VariantsBuildError(
+                    "нет удалённого ребёнка %s.%s" % (tag, name))
+            parent.remove(_find_child_named(base_obj_copy, tag, name))
+        else:
+            raise VariantsBuildError("неизвестная операция детей: %s"
+                                     % action)
     if _canon(base_copy) != _canon(case_copy):
         raise VariantsBuildError(
             "неожиданная дельта вне объявленных свойств в %s" % target_file)
@@ -339,6 +377,18 @@ def _object_delta(base_bytes: bytes, case_bytes: bytes, kind: str,
         if reason:
             entry["reason"] = reason
         result.append(entry)
+    for operation in presence:
+        added = operation["action"] == "add"
+        result.append({
+            "file": target_file,
+            "xml_path": None,
+            "change": "child_added" if added else "child_removed",
+            "child_kind": operation["tag"],
+            "child_name": operation["name"],
+            "from": None if added else "present",
+            "to": "present" if added else None,
+            "reason": "состав детей",
+        })
     return result
 
 
@@ -395,10 +445,18 @@ def _helper_specs(model, kind: str, base: dict,
     names: set[str] = set()
     for text in texts:
         names |= helper_cases.referenced_names([text])
+    objects = [{"kind": kind, "name": base["name"], "uuid": base["uuid"]}]
+    all_specs = helper_cases.specs(objects)
+    target_ref = "%s.%s" % (kind, base["name"])
+    for spec in all_specs:
+        if target_ref in json.dumps(spec, ensure_ascii=False):
+            names.add(spec["name"])
     if not names:
         return []
-    objects = [{"kind": kind, "name": base["name"], "uuid": base["uuid"]}]
-    return helper_cases.specs(objects, only=names)
+    blobs = [json.dumps(spec, ensure_ascii=False)
+             for spec in all_specs if spec["name"] in names]
+    names |= helper_cases.referenced_names(blobs)
+    return [spec for spec in all_specs if spec["name"] in names]
 
 
 def _target_body_files(kind: str,
@@ -423,6 +481,19 @@ def _target_body_files(kind: str,
             return {"Ext/Template.txt": b"\xef\xbb\xbf"}
         return template_bodies.template_files(template_type, "filled")
     return {}
+
+
+def _check_target_paths(final_dir: Path, collection: str, name: str,
+                        target_files: dict[str, bytes] | None) -> None:
+    root = final_dir / collection / name
+    paths = [root.with_suffix(".xml")]
+    paths.extend(root / relative for relative in (target_files or {}))
+    limit = pair_verify.WINDOWS_PATH_LIMIT
+    for path in paths:
+        if pair_verify._win_len(str(path)) > limit:
+            raise VariantsBuildError(
+                "путь длиннее %d символов: %s; сократите --dst"
+                % (limit, path))
 
 
 def _build_config(directory: Path, model, kind: str, base: dict,
@@ -604,8 +675,7 @@ def build(model, kind: str, dst, *, version: str | None = None,
     """Собрать набор вариантов вида в `<dst>/<Kind>/`."""
     root = Path(dst) / kind
     root.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=root.name + ".tmp-",
-                                    dir=str(root.parent)))
+    staging = Path(tempfile.mkdtemp(prefix=".v-", dir=str(root.parent)))
     try:
         with versioning.use(xml_version), versioning.use_model(model):
             document = _build(
@@ -648,6 +718,9 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
             baseline_target_files.update(
                 profiles[path].get("target_files") or {})
         directory = staging / path
+        _check_target_paths(
+            previous_root / path, catalog["collection"], base["name"],
+            baseline_target_files)
         failures = _build_config(
             directory, model, kind, base, children, helper_specs,
             overrides=[], target_files=baseline_target_files,
@@ -672,11 +745,11 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
 
     collection = catalog["collection"]
     target_rel = "%s/%s.xml" % (collection, base["name"])
-    tmp_cases = staging / "_tmp"
+    tmp_cases = staging / "t"
     tmp_cases.mkdir()
     built, excluded = [], list(catalog["excluded"])
     for index, candidate in enumerate(catalog["cases"]):
-        case_dir = tmp_cases / ("case_%04d" % index)
+        case_dir = tmp_cases / ("%04d" % index)
         declared = list(candidate["overrides"])
         baseline_path = candidate.get("baseline") or "base"
         try:
@@ -688,6 +761,9 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
             target_files = dict(
                 _target_body_files(kind, candidate["overrides"]))
             target_files.update(candidate.get("target_files") or {})
+            _check_target_paths(
+                previous_root / "c" / "0000", collection, base["name"],
+                target_files)
             case_children = (candidate.get("children")
                              if candidate.get("children") is not None
                              else baseline["children"])
@@ -730,7 +806,8 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
                 delta = _object_delta(
                     baseline_files[target_rel], case_files[target_rel], kind,
                     declared, target_rel,
-                    derived=_derived_xml(kind, root_declared))
+                    derived=_derived_xml(kind, root_declared),
+                    presence=candidate.get("presence"))
             elif extra_files:
                 delta = []
             else:

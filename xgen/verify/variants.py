@@ -19,7 +19,7 @@ from ..platform import ibcmd as platform
 from ..proof import digest
 from ..proof import manifest
 from ..variants.build import (_canon, _find_child, _find_child_named,
-                               _local, cache_key)
+                               _find_parent_named, _local, cache_key)
 from . import pair as pair_verify
 
 
@@ -78,11 +78,37 @@ def _check_report(document: dict, case: dict, report: dict) -> dict:
             "вид изменённого объекта %s, ожидался %s"
             % (observed_kind, kind), status="error")
     target_full = changed[0].get("full_name") or target_name
+    expected_delta = case.get("expected_delta") or []
+    presence = [item for item in expected_delta
+                if item.get("change") in ("child_added", "child_removed")]
     nested = [
         item for item in all_objects
         if item is not changed[0] and item.get("state") == "changed"
         and (item.get("full_name") or "").startswith(target_full + ".")
     ]
+    nested_added = [
+        item for item in all_objects
+        if item is not changed[0] and item.get("state") == "only_in_second"
+        and (item.get("full_name") or "").startswith(target_full + ".")
+    ]
+    nested_removed = [
+        item for item in all_objects
+        if item is not changed[0] and item.get("state") == "only_in_first"
+        and (item.get("full_name") or "").startswith(target_full + ".")
+    ]
+    if presence:
+        added_names = [item["child_name"] for item in presence
+                       if item["change"] == "child_added"]
+        removed_names = [item["child_name"] for item in presence
+                         if item["change"] == "child_removed"]
+        found_added = [item.get("name") for item in nested_added]
+        found_removed = [item.get("name") for item in nested_removed]
+        if sorted(found_added) != sorted(added_names) \
+                or sorted(found_removed) != sorted(removed_names):
+            raise VariantsVerifyError(
+                "состав добавленных/удалённых детей не совпал: +%s -%s"
+                % (", ".join(map(str, found_added[:3])),
+                   ", ".join(map(str, found_removed[:3]))), status="error")
     stray = [
         item for item in all_objects
         if item is not changed[0] and item not in nested
@@ -109,7 +135,7 @@ def _check_report(document: dict, case: dict, report: dict) -> dict:
         top_count += sum(
             1 for item in record_props
             if item.get("depth", 3) == min_depth)
-    expected = sum(1 for item in case.get("expected_delta") or []
+    expected = sum(1 for item in expected_delta
                    if item.get("xml_path"))
     if expected:
         if not leaves:
@@ -213,9 +239,13 @@ def _check_export_delta(base_export: Path, case_export: Path,
     expected_delta = case.get("expected_delta") or []
     property_items = [item for item in expected_delta
                       if item.get("xml_path")]
-    expected_files = {target_rel} if property_items else set()
+    presence_items = [item for item in expected_delta
+                      if item.get("change") in ("child_added",
+                                                "child_removed")]
+    expected_files = ({target_rel}
+                      if property_items or presence_items else set())
     for item in expected_delta:
-        if item.get("xml_path"):
+        if item.get("xml_path") or item.get("change"):
             continue
         relative = item["file"]
         expected_files.add(relative)
@@ -259,6 +289,25 @@ def _check_export_delta(base_export: Path, case_export: Path,
         for obj_copy in (base_obj_copy, case_obj_copy):
             parent, node = _locate_path(obj_copy, item["xml_path"], kind)
             parent.remove(node)
+    for item in presence_items:
+        tag, child_name = item["child_kind"], item["child_name"]
+        added = item["change"] == "child_added"
+        base_child = _find_child_named(base_obj, tag, child_name)
+        case_child = _find_child_named(case_obj, tag, child_name)
+        if added:
+            if base_child is not None or case_child is None:
+                raise VariantsVerifyError(
+                    "ожидалось добавление ребёнка %s.%s"
+                    % (tag, child_name), status="error")
+            parent = _find_parent_named(case_obj_copy, tag, child_name)
+            parent.remove(_find_child_named(case_obj_copy, tag, child_name))
+        else:
+            if case_child is not None or base_child is None:
+                raise VariantsVerifyError(
+                    "ожидалось удаление ребёнка %s.%s"
+                    % (tag, child_name), status="error")
+            parent = _find_parent_named(base_obj_copy, tag, child_name)
+            parent.remove(_find_child_named(base_obj_copy, tag, child_name))
     if _canon(base_copy) != _canon(case_copy):
         raise VariantsVerifyError(
             "в выгрузке есть незаявленная дельта", status="error")
@@ -270,6 +319,7 @@ def _check_export_delta(base_export: Path, case_export: Path,
             {"name": item["xml_path"], "state": "changed"}
             for item in property_items
         ],
+        "presence": presence_items,
     }
 
 
