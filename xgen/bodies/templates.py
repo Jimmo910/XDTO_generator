@@ -11,7 +11,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from .. import paths, textio
+from .. import languages, paths, textio
 from . import files as body_files
 from .files import BodyError
 
@@ -42,7 +42,7 @@ def _encode_asset(path: Path, mode: str) -> bytes:
         return path.read_bytes()
     text = path.read_text(encoding="utf-8-sig")
     if mode == "xml":
-        return textio.encode_xml(text)
+        return textio.encode_xml(languages.localize_xml_items(text))
     if mode == "html":
         return textio.encode_html(text)
     if mode == "text":

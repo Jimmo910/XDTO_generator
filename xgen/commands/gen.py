@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from .. import generate, languages, textio, values, versioning
+from .. import generate, languages, paths, textio, values, versioning
 from ..cases import children
 from ..errors import XgenError
 from ..model import platform, xdto
@@ -328,6 +328,14 @@ def _pair_target(args) -> Path:
     return target
 
 
+def _default_target(args, name: str) -> Path:
+    """Развести генераторы, у которых общий default `--dst` с матрицей."""
+    target = Path(args.dst)
+    if target == Path("out/matrix"):
+        return Path("out") / name
+    return target
+
+
 def pair(args) -> int:
     """Две конфигурации: все выбранные виды, по одной дельте на объект."""
     target = _pair_target(args)
@@ -546,7 +554,7 @@ def pairwise(args) -> int:
     from ..cases import pairwise as pairwise_cases
 
     model = _model(args)
-    target = Path(args.dst)
+    target = _default_target(args, "pairwise")
     is_all = not args.kind or str(args.kind).strip().lower() == "all"
     try:
         document = (
@@ -617,7 +625,7 @@ def pair_structural(args) -> int:
     from ..pair import structural
 
     model = _model(args)
-    target = Path(args.dst)
+    target = _default_target(args, "pair-structural")
     selected = getattr(args, "case", None) or "all"
     child_kind = args.child or structural.DEFAULT_CHILD
     try:
@@ -732,7 +740,12 @@ def sheets(args) -> int:
 def templates(args) -> int:
     from ..cases import templates as template_cases
 
-    target = Path(args.dst)
+    target = _default_target(args, "templates")
+    try:
+        paths.require_empty_output(target)
+    except XgenError as error:
+        print("макеты не собраны: %s" % error, file=sys.stderr)
+        return 2
     collection = target / "CommonTemplates"
     written = 0
     with versioning.use(args.xml_version):
@@ -880,7 +893,6 @@ def external(args) -> int:
     except Exception as error:  # noqa: BLE001 - CLI: показать причину
         print("внешний объект не собрался: %s" % error, file=sys.stderr)
         return 2
-    return 0
     return 0
 
 

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -122,3 +123,27 @@ def items_xml(content: str | dict[str, str],
         "<v8:item>\n\t<v8:lang>%s</v8:lang>\n\t<v8:content>%s</v8:content>\n"
         "</v8:item>" % (entry["lang"], escape(str(entry["content"])))
         for entry in items(content, codes))
+
+
+_V8_RU_ITEM = re.compile(
+    r"(?P<indent>[ \t]*)<v8:item>\s*<v8:lang>ru</v8:lang>\s*"
+    r"<v8:content>(?P<text>[^<]*)</v8:content>\s*</v8:item>")
+
+
+def localize_xml_items(fragment: str,
+                       codes: Sequence[str] | None = None) -> str:
+    """Развернуть одиночные `<v8:item>ru</v8:item>` на активные языки."""
+    active = tuple(codes if codes is not None else current())
+    if is_default(active):
+        return fragment
+
+    def _expand(match: re.Match) -> str:
+        indent = match.group("indent")
+        text = match.group("text")
+        return "\n".join(
+            "%s<v8:item>\n%s\t<v8:lang>%s</v8:lang>\n"
+            "%s\t<v8:content>%s</v8:content>\n%s</v8:item>"
+            % (indent, indent, code, indent, text, indent)
+            for code in active)
+
+    return _V8_RU_ITEM.sub(_expand, fragment)

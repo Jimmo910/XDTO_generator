@@ -4,10 +4,12 @@
 		<Properties>
 			<Name>{{commonTemplate.name}}</Name>
 			<Synonym>
+				{{#each commonTemplate.synonym}}
 				<v8:item>
-					<v8:lang>ru</v8:lang>
-					<v8:content>Макет</v8:content>
+					<v8:lang>{{this.lang}}</v8:lang>
+					<v8:content>{{this.content}}</v8:content>
 				</v8:item>
+				{{/each}}
 			</Synonym>
 			<Comment/>
 			<TemplateType>{{commonTemplate.templateType}}</TemplateType>

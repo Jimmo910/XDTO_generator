@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from .. import children, generate, identity, paths, values
+from .. import children, generate, identity, languages, paths, values
 from ..render import det_uuid, template_set
 from . import variants
 
@@ -51,7 +51,7 @@ def _recalc_data(parent_name: str) -> dict:
     return {
         "uuid": det_uuid("Recalculation", "%s.%s" % (parent_name, RECALC_NAME)),
         "name": RECALC_NAME,
-        "synonym": [{"lang": "ru", "content": RECALC_NAME}],
+        "synonym": languages.items(RECALC_NAME),
         "generatedTypes": _generated_types(parent_name),
         "dataLockControlMode": "Managed",
         "dimensions": [],
@@ -93,7 +93,7 @@ def render_parent(parent_name: str, rules: dict | None = None,
     mapping = variants._minimal_children("CalculationRegister", parent_name,
                                          rules)
     mapping["recalculations"] = [{"name": RECALC_NAME}]
-    synonym = ([{"lang": "ru", "content": marker}]
+    synonym = (languages.items(marker)
                if marker is not None else None)
     return generate.render_object("CalculationRegister", parent_name,
                                   uuid=uuid, synonym=synonym, marker=marker,

@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-from .. import generate, values
+from .. import generate, languages, values
 from ..errors import XgenError
 from ..proof import digest
 
@@ -105,7 +105,7 @@ def build(kind: str, name: str | None, prop: str, left_value: dict,
             import shutil
             shutil.rmtree(directory)
     uuids = {(kind, name): case["uuid"]}
-    synonyms = {(kind, name): [{"lang": "ru", "content": case["marker"]}]}
+    synonyms = {(kind, name): languages.items(case["marker"])}
     markers = {(kind, name): case["marker"]}
     for directory in (left_dir, right_dir):
         generate.build_configuration(directory, [(kind, name)], model=model,

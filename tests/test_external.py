@@ -58,8 +58,9 @@ class ExternalBuild(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.models = {}
-        for ver in ("8.3.27.2214", "8.5.1.1529", "8.5.4.2072"):
+        for xml_version in ("2.20", "2.21", "2.22"):
             try:
+                ver = platform.version_for_xml(xml_version)
                 cls.models[ver] = (
                     versions.xml_version(ver),
                     xdto.XDToModel.from_platform_bin(platform.find(ver)),
@@ -170,6 +171,35 @@ class ExternalBuild(unittest.TestCase):
             da = {p.relative_to(a).as_posix(): p.read_bytes() for p in wa}
             db = {p.relative_to(b).as_posix(): p.read_bytes() for p in wb}
             self.assertEqual(da, db)
+
+    def test_rebuild_minimal_removes_stale_files(self):
+        from xgen import languages
+
+        ver, (xml_ver, model) = sorted(self.models.items())[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            external.build("ExternalDataProcessor", "Proc", root,
+                           model=model, version=ver, xml_version=xml_ver)
+            self.assertTrue((root / "Proc" / "Forms").is_dir())
+            external.build("ExternalDataProcessor", "Proc", root,
+                           model=model, version=ver, xml_version=xml_ver,
+                           minimal=True)
+            files = sorted(p.relative_to(root).as_posix()
+                           for p in root.rglob("*") if p.is_file())
+            self.assertEqual(files, ["Proc.xml"])
+            with languages.use("ru,en,ro"):
+                external.build("ExternalDataProcessor", "Proc", root,
+                               model=model, version=ver,
+                               xml_version=xml_ver)
+            help_xml = (root / "Proc" / "Ext" / "Help.xml").read_text(
+                encoding="utf-8-sig")
+            self.assertIn(
+                "\t<Page>en</Page>\n\t<Page>ro</Page>\n\t<Page>ru</Page>",
+                help_xml)
+            self.assertEqual(
+                sorted(p.name for p in
+                       (root / "Proc" / "Ext" / "Help").iterdir()),
+                ["en.html", "ro.html", "ru.html"])
 
     def test_coverage_has_no_gaps_or_unknown_bodies(self):
         for ver, (_, model) in sorted(self.models.items()):

@@ -130,6 +130,22 @@ class Build(unittest.TestCase):
             self.assertEqual(document["objects"], 0)
             self.assertTrue((Path(directory) / "Configuration.xml").is_file())
 
+    def test_languages_follow_active_context(self):
+        from xgen import languages
+
+        with tempfile.TemporaryDirectory() as directory:
+            with languages.use("en,ro"):
+                self.build(directory, ["Catalog"])
+            root = Path(directory)
+            cfg = (root / "Configuration.xml").read_text(encoding="utf-8-sig")
+            self.assertIn("<DefaultLanguage>Language.English</DefaultLanguage>",
+                          cfg)
+            self.assertIn("<Language>English</Language>", cfg)
+            self.assertIn("<Language>Română</Language>", cfg)
+            self.assertEqual(
+                sorted(p.name for p in (root / "Languages").iterdir()),
+                ["English.xml", "Română.xml"])
+
 
 @unittest.skipUnless(platform.candidates(), "платформа 1С не установлена")
 class PlatformCheck(unittest.TestCase):

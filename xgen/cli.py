@@ -405,11 +405,16 @@ def _cmd_verify(args) -> int:
                 allow_deletion=bool(merge_opts.get("allow_deletion")),
                 object_order=merge_opts.get("object_order"))
             result["merge"] = merge_res
-            (args.set / "merge.json").write_text(
+            manifest.safe_target(
+                args.set, args.set / "merge.json").write_text(
                 json.dumps(merge_res, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8")
             if merge_res["status"] != "platform_proven":
                 result["evidence"]["status"] = "merge_mismatch"
+            manifest.safe_target(
+                args.set, args.set / "compare.json").write_text(
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8")
     except Exception as error:  # noqa: BLE001 - CLI: показать причину
         print("пара не доказана: %s" % error, file=sys.stderr)
         return 2

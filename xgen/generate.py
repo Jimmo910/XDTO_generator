@@ -116,7 +116,9 @@ def object_data(kind: str, name: str, uuid: str | None = None,
     data.update({
         "name": name,
         "uuid": uuid or det_uuid(kind, name),
-        "synonym": (languages.items(name) if synonym is None
+        "synonym": (languages.items(
+                        "Макет" if kind == "CommonTemplate" else name)
+                    if synonym is None
                     else languages.expand_items(synonym)),
         "generatedTypes": generated_types(kind, name, marker, model),
         "standardAttributes": standard_attributes(kind),

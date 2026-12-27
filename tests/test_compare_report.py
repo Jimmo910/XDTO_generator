@@ -73,6 +73,20 @@ class Parse(unittest.TestCase):
             parsed = compare_report.read_report(path)
         self.assertEqual(len(parsed["objects"]), 3)
 
+    def test_nested_order_marker_and_unmarked_object(self):
+        text = (
+            "\t- Конфигурация.Конфигурация\n"
+            "\t\t- Справочник.Родитель\n"
+            "\t\t\t- Справочник.Родитель.Реквизит.Атрибут1\n"
+            "\t\t\t\t^Порядок объекта изменен\n"
+            "\t\t\t- Справочник.Родитель.Реквизит.Атрибут2\n"
+            "\t\t\t\t^Порядок объекта изменен\n"
+        )
+        parsed = compare_report.parse(text)
+        self.assertEqual(parsed["objects"][0]["state"], "unchanged")
+        self.assertEqual(parsed["objects"][1]["state"], "order_changed")
+        self.assertEqual(parsed["objects"][2]["state"], "order_changed")
+
 
 class CheckReport(unittest.TestCase):
     DOCUMENT = {"object": {"name": "CovPair", "uuid": "u"},
@@ -110,6 +124,66 @@ class CheckReport(unittest.TestCase):
     def test_rejects_missing_object(self):
         with self.assertRaises(pair.PairVerifyError):
             pair.check_report(self.DOCUMENT, self.report([]))
+
+    def structural(self, case):
+        return {
+            "case": "structural/%s" % case,
+            "kind": "Catalog",
+            "object": {"name": "Catalog_X"},
+            "expected_compare": {
+                "objects": 1,
+                "changed": 1 if case in ("rename", "child-add",
+                                         "child-remove") else 0,
+                "added": 1 if case == "child-add" else 0,
+                "deleted": 1 if case == "child-remove" else 0,
+                "order_only": 1 if case == "child-reorder" else 0,
+            },
+        }
+
+    def test_structural_expected_compare_child_add(self):
+        text = (
+            "\t- ***Конфигурация.Конфигурация\n"
+            "\t\t- ***Справочник.Catalog_X\n"
+            "\t\t\t- <--Справочник.Catalog_X.Реквизит.Attribute2\n"
+        )
+        checked = pair.check_report(
+            self.structural("child-add"), compare_report.parse(text))
+        self.assertEqual(checked["object"], "Справочник.Catalog_X")
+        self.assertEqual(checked["properties"], [])
+
+    def test_structural_expected_compare_child_remove(self):
+        text = (
+            "\t- ***Конфигурация.Конфигурация\n"
+            "\t\t- ***Справочник.Catalog_X\n"
+            "\t\t\t- -->Справочник.Catalog_X.Реквизит.Attribute2\n"
+        )
+        checked = pair.check_report(
+            self.structural("child-remove"), compare_report.parse(text))
+        self.assertEqual(checked["object"], "Справочник.Catalog_X")
+
+    def test_structural_expected_compare_child_reorder(self):
+        text = (
+            "\t- Конфигурация.Конфигурация\n"
+            "\t\t- Справочник.Catalog_X\n"
+            "\t\t\t- Справочник.Catalog_X.Реквизит.Attribute1\n"
+            "\t\t\t\t^Порядок объекта изменен\n"
+            "\t\t\t- Справочник.Catalog_X.Реквизит.Attribute2\n"
+            "\t\t\t\t^Порядок объекта изменен\n"
+        )
+        checked = pair.check_report(
+            self.structural("child-reorder"), compare_report.parse(text))
+        self.assertEqual(checked["object"], "Справочник.Catalog_X")
+
+    def test_structural_expected_compare_rejects_mismatch(self):
+        text = (
+            "\t- ***Конфигурация.Конфигурация\n"
+            "\t\t- ***Справочник.Catalog_X\n"
+            "\t\t\t- <--Справочник.Catalog_X.Реквизит.Attribute2\n"
+        )
+        doc = self.structural("child-add")
+        doc["expected_compare"]["added"] = 0
+        with self.assertRaises(pair.PairVerifyError):
+            pair.check_report(doc, compare_report.parse(text))
 
 
 if __name__ == "__main__":

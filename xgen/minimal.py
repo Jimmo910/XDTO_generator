@@ -18,7 +18,8 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from . import defaults, defaults_probe, generate, paths, schema, textio, versioning
+from . import (defaults, defaults_probe, generate, languages, paths, schema,
+               textio, versioning)
 from .errors import GenerateError
 from .model import platform, versions
 from .render import det_uuid, template_set
@@ -77,17 +78,21 @@ def render_object(kind: str, header: str, model=None) -> str:
 
 def _write_root(root: Path, objects, model, xml_version: str,
                 name: str, compatibility: str | None) -> tuple[str, list]:
-    """Configuration.xml и язык по шаблонам с учётом версии формата."""
+    """Configuration.xml и языки по шаблонам с учётом версии формата."""
+    active = languages.current()
     declarations = generate._declarations(
-        [("Language", generate.DEFAULT_LANGUAGE), *objects],
-        xml_version, model)
+        [("Language", languages.info(code)["name"]) for code in active]
+        + list(objects), xml_version, model)
     compat, extension = versions.compatibility(xml_version)
     if compatibility is not None:
         compat = compatibility
+    default_language = ("Language." + languages.default_name(active)
+                        if not languages.is_default(active) else None)
     data = defaults.configuration(
         name=name, child_objects=declarations,
         compatibility_mode=compat,
-        extension_compatibility_mode=extension, model=model)
+        extension_compatibility_mode=extension,
+        default_language=default_language, model=model)
     data["hasExtensionProperties"] = False
     config_text = generate.filter_model(generate.apply_xml_version(
         template_set(paths.TEMPLATES).render(
@@ -96,20 +101,9 @@ def _write_root(root: Path, objects, model, xml_version: str,
     config_path = root / "Configuration.xml"
     textio.write_xml(config_path, config_text)
 
-    language = {
-        "uuid": det_uuid("Language", generate.DEFAULT_LANGUAGE),
-        "name": generate.DEFAULT_LANGUAGE,
-        "synonym": [{"lang": "ru", "content": generate.DEFAULT_LANGUAGE}],
-        "languageCode": "ru",
-    }
-    language_text = generate.filter_model(generate.apply_xml_version(
-        template_set(paths.TEMPLATES).render(
-            "Language_template.xml", {"language": language}),
-        xml_version), model)
-    language_path = (root / "Languages"
-                     / (generate.DEFAULT_LANGUAGE + ".xml"))
-    textio.write_xml(language_path, language_text)
-    return config_text, [config_path, language_path]
+    lang_files = generate.write_languages(
+        root, xml_version, model=model, codes=active)
+    return config_text, [config_path, *lang_files]
 
 
 def build(dst, kinds, *, model=None, version: str | None = None,

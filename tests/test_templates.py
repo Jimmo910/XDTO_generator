@@ -145,6 +145,52 @@ class CasesAndCli(unittest.TestCase):
             self.assertEqual(len(list(root.glob("*.xml"))),
                              len(EXPECTED_TYPES) * 3)
 
+    def test_cli_gen_templates_keeps_existing_output(self):
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sentinel = root / "sentinel.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as error:
+                code = cli_main(["gen", "templates", "--dst", directory])
+            self.assertEqual(code, 2)
+            self.assertIn("пустой каталог", error.getvalue())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+            self.assertFalse((root / "CommonTemplates").exists())
+
+    def test_metadata_synonym_localized(self):
+        from xgen import languages
+
+        case = template_cases.cases()[0]
+        default = template_cases.render_metadata(case, xml_version="2.20")
+        self.assertIn("<v8:content>Макет</v8:content>", default)
+        with languages.use("ru,en,ro"):
+            text = template_cases.render_metadata(case, xml_version="2.20")
+        for code in ("ru", "en", "ro"):
+            self.assertIn("<v8:lang>%s</v8:lang>" % code, text)
+        self.assertEqual(text.count("<v8:item>"), 3)
+
+    def test_xml_body_items_localized(self):
+        from xgen import languages
+
+        with languages.use("ru,en,ro"):
+            files = template_bodies.template_files(
+                "DataCompositionSchema", "filled")
+            bundled = template_bodies.template_files(
+                "GeographicalSchema", "filled")
+        text = files["Ext/Template.xml"].decode("utf-8-sig")
+        counts = [text.count("<v8:lang>%s</v8:lang>" % code)
+                  for code in ("ru", "en", "ro")]
+        self.assertGreater(counts[0], 0)
+        self.assertEqual(len(set(counts)), 1)
+        for payload in bundled.values():
+            text = payload.decode("utf-8-sig")
+            counts = [text.count("<v8:lang>%s</v8:lang>" % code)
+                      for code in ("ru", "en", "ro")]
+            self.assertEqual(len(set(counts)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

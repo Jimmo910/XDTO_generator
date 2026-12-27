@@ -41,6 +41,8 @@ def class_names() -> dict[str, str]:
 
 
 def state_of(marks: str) -> str:
+    if not marks:
+        return "unchanged"
     for mark, state in STATE_BY_MARK:
         if mark in marks:
             return state
@@ -63,6 +65,10 @@ def parse(text: str) -> dict:
         depth = indentation(line)
         body = line.strip()
         if not body.startswith("-"):
+            # Строка-маркер порядка идёт отдельной строкой под объектом
+            # (`^Порядок объекта изменен`), без ведущего дефиса.
+            if body.startswith("^") and current is not None:
+                current["state"] = "order_changed"
             continue
         body = body[1:].strip()
         if body.startswith("Объект ") or body.startswith("Порядок объекта"):

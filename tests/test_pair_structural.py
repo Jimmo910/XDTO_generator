@@ -363,6 +363,21 @@ class StructuralPairs(unittest.TestCase):
                 self.assertIn("CFE", error.getvalue())
                 self.assertEqual(compare.call_count, 1)
 
+    def test_default_output_targets_are_separate(self):
+        from types import SimpleNamespace
+        from xgen.commands import gen as gen_commands
+
+        args = SimpleNamespace(dst=Path("out/matrix"))
+        for name in ("pairwise", "pair-structural", "templates"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    gen_commands._default_target(args, name),
+                    Path("out") / name)
+        explicit = SimpleNamespace(dst=Path("custom"))
+        self.assertEqual(
+            gen_commands._default_target(explicit, "pairwise"),
+            Path("custom"))
+
     def test_cli_pair_structural_verify_dispatches_extension_adopted(self):
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "struct_verify"
