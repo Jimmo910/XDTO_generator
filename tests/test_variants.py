@@ -493,6 +493,70 @@ class ReportCheck(unittest.TestCase):
         self.assertEqual(checked["object"], "ОбщийМодуль.X")
 
 
+class CacheValidation(unittest.TestCase):
+    def case(self):
+        return {
+            "config_digest": {"tree_sha256": "tree-a"},
+            "input_sha256": "input-a",
+            "baseline_sha256": "base-a",
+            "expected_delta": [{"file": "CommonModules/X.xml",
+                                "xml_path": "CommonModule/Properties/Global",
+                                "from": "false", "to": "true"}],
+        }
+
+    def test_cache_key_covers_hashes_versions_and_delta(self):
+        base = self.case()
+        key = variants_build.cache_key(base, "8.3.27.2170", "2.20")
+        self.assertEqual(
+            key, variants_build.cache_key(self.case(), "8.3.27.2170", "2.20"))
+        mutations = [
+            ("config_digest", {"tree_sha256": "tree-b"}),
+            ("input_sha256", "input-b"),
+            ("baseline_sha256", "base-b"),
+            ("expected_delta", [{"file": "CommonModules/X.xml",
+                                 "xml_path": "CommonModule/Properties/Global",
+                                 "from": "false", "to": "false"}]),
+        ]
+        for field, value in mutations:
+            changed = self.case()
+            changed[field] = value
+            self.assertNotEqual(
+                key, variants_build.cache_key(changed, "8.3.27.2170", "2.20"))
+        self.assertNotEqual(
+            key, variants_build.cache_key(base, "8.5.1.1150", "2.21"))
+
+    def test_cache_valid_requires_matching_key_reports_and_normalization(self):
+        from xgen.verify import variants as verify_variants
+
+        result = {
+            "status": "platform_proven",
+            "cache_key": "key-a",
+            "delta_match": True,
+            "report": "cmp/0001.report.txt",
+            "report_json": "cmp/0001.report.json",
+            "normalization": {"clean": True},
+        }
+        case = {"platform_result": result}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cmp").mkdir()
+            (root / "cmp" / "0001.report.txt").write_text(
+                "report", encoding="utf-8")
+            (root / "cmp" / "0001.report.json").write_text(
+                "{}", encoding="utf-8")
+            self.assertTrue(
+                verify_variants._cache_valid(case, "key-a", root))
+            self.assertFalse(
+                verify_variants._cache_valid(case, "key-b", root))
+            result.pop("normalization")
+            self.assertFalse(
+                verify_variants._cache_valid(case, "key-a", root))
+            result["normalization"] = {"clean": True}
+            (root / "cmp" / "0001.report.json").unlink()
+            self.assertFalse(
+                verify_variants._cache_valid(case, "key-a", root))
+
+
 class CatalogClassification(unittest.TestCase):
     def test_property_selection_and_exclusions(self):
         specs = [

@@ -373,7 +373,8 @@ def _cache_valid(case: dict, expected_key: str, set_dir: Path) -> bool:
     if result.get("status") not in ("platform_proven", "platform_normalized"):
         return False
     if result.get("cache_key") != expected_key \
-            or result.get("delta_match") is not True:
+            or result.get("delta_match") is not True \
+            or "normalization" not in result:
         return False
     for field in ("report", "report_json"):
         relative = result.get(field)
