@@ -620,6 +620,7 @@ def main(argv=None) -> int:
                                         "external",                                        "form-fields", "combine",
                                         "pair", "pair-case", "pairs",
                                         "pairwise", "pair-structural",
+                                        "variants",
                                         "children", "form",
                                         "form-elements", "sheets",
                                         "templates", "ext-bodies"))
@@ -641,6 +642,13 @@ def main(argv=None) -> int:
              "без флага или all — все корневые виды")
     p_gen.add_argument("--name")
     p_gen.add_argument("--property")
+    p_gen.add_argument("--family",
+                       help="фильтр семейств gen variants: property, standard, "
+                            "child, nested, body, ... (через запятую)")
+    p_gen.add_argument("--check", action="store_true",
+                       help="gen variants: сверить хеши с variants.json без платформы")
+    p_gen.add_argument("--force-verify", action="store_true",
+                       help="gen variants --verify: не использовать кеш проверки")
     p_gen.add_argument("--left")
     p_gen.add_argument("--right")
     p_gen.add_argument("--uuid")

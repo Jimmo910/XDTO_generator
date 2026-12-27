@@ -68,6 +68,11 @@ def generated_types(marker_text: str, roles, name: str) -> list[dict]:
     return result
 
 
+def base_identity(kind: str, role: str = "default") -> dict:
+    """Общая идентичность целевого объекта для всех конфигураций вида."""
+    return variant(kind, None, None, role=role)
+
+
 def variant(kind: str, property: str | None, value: str | None,
             role: str = "variant", companions: dict | None = None,
             style: str | None = None) -> dict:

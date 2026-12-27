@@ -617,6 +617,100 @@ def _verify_structural_case(args, pair_merge, ibcmd, designer, base_work: Path,
         object_order=merge_opts.get("object_order"))
 
 
+def variants(args) -> int:
+    """Отдельная конфигурация на каждый вариант объекта (`VARIANTS.md`)."""
+    from ..variants import build as variants_build
+    from ..verify import variants as variants_verify
+
+    try:
+        model = _model(args)
+        kinds = generate.resolve_kinds(args.kind, model, args.xml_version)
+        if len(kinds) != 1:
+            raise ValueError("нужен один вид (--kind all пока не поддержан)")
+        kind = kinds[0]
+        if kind == "Configuration":
+            raise ValueError("Configuration проверяется через gen pair "
+                             "--kind Configuration")
+    except Exception as error:  # noqa: BLE001 - CLI: показать причину
+        print("варианты не собраны: %s" % error, file=sys.stderr)
+        return 2
+    source = (getattr(args, "xdto_source", None)
+              or os.environ.get("XGEN_XDTO_SOURCE", "platform"))
+    if not args.version:
+        if source == "edt":
+            from ..model import versions
+
+            profile = versions.by_xml(args.xml_version)
+            args.version = (profile.get("platform")
+                            or platform.version_for_xml(args.xml_version))
+        else:
+            args.version = platform.version_for_xml(args.xml_version)
+    target = _default_target(args, "variants")
+    common = {
+        "version": args.version,
+        "xml_version": args.xml_version,
+        "limit": args.limit,
+        "property_filter": args.property,
+        "family_filter": getattr(args, "family", None),
+        "all_values": getattr(args, "all_values", False),
+        "compatibility": getattr(args, "compatibility", None),
+    }
+    try:
+        if getattr(args, "check", False):
+            result = variants_build.build(
+                model, kind, target, check=True, **common)
+            print("%s: проверка хешей пройдена, кейсов %d"
+                  % (kind, result["checked"]))
+            return 0
+        document = variants_build.build(model, kind, target, **common)
+    except Exception as error:  # noqa: BLE001 - CLI: показать причину
+        print("варианты не собраны: %s" % error, file=sys.stderr)
+        return 2
+    set_dir = target / kind
+    print("%s: кейсов %d, исключено %d -> %s"
+          % (kind, len(document["cases"]), len(document["excluded"]),
+             set_dir))
+    if not getattr(args, "verify", False):
+        return 0
+    work = (Path(args.work) if args.work
+            else Path("scratch/verify/variants") / kind)
+    try:
+        from ..model import platform as discovery
+
+        ibcmd = (Path(args.ibcmd) if getattr(args, "ibcmd", None)
+                 else discovery.ibcmd(args.version))
+        if getattr(args, "designer", None):
+            designer = Path(args.designer)
+        else:
+            try:
+                designer = discovery.designer(args.version)
+            except Exception:  # noqa: BLE001 - только ibcmd (без Designer)
+                designer = None
+        result = variants_verify.verify(
+            ibcmd, designer, set_dir, work,
+            platform_version=args.version, xml_version=args.xml_version,
+            report_type=getattr(args, "verify_report_type", "Brief"),
+            language=getattr(args, "language", None),
+            force=getattr(args, "force_verify", False))
+    except Exception as error:  # noqa: BLE001 - CLI: показать причину
+        print("варианты не доказаны: %s" % error, file=sys.stderr)
+        print("рабочий каталог сохранён: %s" % work, file=sys.stderr)
+        return 2
+    status = result["evidence"]["status"]
+    print("проверка: %s, кейсов %d, ошибок %d"
+          % (status, len(result["cases"]), result["errors"]))
+    ok = status in ("platform_proven", "platform_normalized")
+    if ok:
+        from .. import workdir
+
+        workdir.remove(work, protect=(set_dir,),
+                       keep=getattr(args, "keep_work", False),
+                       label="рабочий каталог")
+    else:
+        print("рабочий каталог сохранён: %s" % work, file=sys.stderr)
+    return 0 if ok else 2
+
+
 def pair_structural(args) -> int:
     """Структурные парные кейсы: rename, collision, child-*, extension-adopted."""
     import json
@@ -694,6 +788,14 @@ def validate(args) -> str | None:
             return "имя пары вычисляется из маркера; --name не используется"
         return None
     if args.what == "pairwise":
+        return None
+    if args.what == "variants":
+        if not args.kind:
+            return "нужен --kind"
+        if str(args.kind).strip().lower() == "all":
+            return "--kind all для gen variants пока не поддержан"
+        if args.name:
+            return "имя вычисляется из базовой идентичности; --name не используется"
         return None
     if args.what == "pair-structural":
         return None if args.kind else "нужен --kind"
@@ -931,6 +1033,7 @@ def _run(args) -> int:
         "pair-case": pair_case,
         "pairwise": pairwise,
         "pair-structural": pair_structural,
+        "variants": variants,
         "children": child_cases,
         "form": form,
         "form-elements": form_elements,

@@ -6,6 +6,7 @@
       "kind": "CommonAttribute",
       "property": "Type",
       "extra": ["Значение заполнения"],
+      "xml_extra": ["FillValue"],
       "reason": "значение заполнения хранится по-разному для разных типов"
     }
   ]

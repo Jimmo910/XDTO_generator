@@ -1,198 +1,303 @@
-"""Матрица вариантов: свойство → пары, детерминированные имена, лимиты."""
+"""Режим `gen variants`: инварианты сборки, дельты, хеши, кеш и фильтры."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from xgen.cases import variants
-from xgen.model.xdto import Property
-
-
-def prop(name, type_name, prefix="d4p1", is_list=False):
-    return Property(name=name, type_name=type_name, type_prefix=prefix,
-                    is_list=is_list, is_xml_attribute=False,
-                    lower=None, upper=-1 if is_list else 1)
+from xgen import generate, identity, values
+from xgen.cases import variant_catalog
+from xgen.commands import gen as gen_commands
+from xgen.proof import digest
+from xgen.variants import build as variants_build
 
 
 class FakeModel:
-    def __init__(self, kinds, enums=None):
-        self.kinds = kinds
-        self.enums = enums or {}
+    """Модель без платформы: фильтр не меняет шаблоны, виды известны."""
 
-    def enum_values(self, name):
-        return self.enums.get(name, [])
+    def __init__(self):
+        self.order = generate._child_order("2.20", None)
 
     def properties(self, kind):
-        return self.kinds.get(kind, [])
+        return []
+
+    def enum_values(self, name):
+        return []
+
+    def child_object_order(self, kind):
+        if kind == "Configuration":
+            return list(self.order)
+        return []
 
 
-def rules(**overrides):
-    base = {
-        "excludedProperties": ["Name", "Synonym", "Comment"],
-        "maxValuesPerProperty": 6,
-        "maxValuesByKind": {},
-        "maxValuesByProperty": {},
-        "refTargets": {},
-        "refPool": {},
-        "fieldNames": ["Number"],
-        "excludedByKind": {},
+def _catalog(candidates):
+    kind = "CommonModule"
+    base = identity.base_identity(kind)
+    return {
+        "kind": kind,
+        "collection": "CommonModules",
+        "identity": {"name": base["name"], "uuid": base["uuid"],
+                     "marker": base["marker"]},
+        "base_children": None,
+        "cases": candidates,
+        "excluded": [],
     }
-    base.update(overrides)
-    return base
 
 
-class Specification(unittest.TestCase):
-    def model(self):
-        return FakeModel(
-            kinds={"Catalog": [
-                prop("Name", "string"),
-                prop("Hierarchical", "boolean"),
-                prop("ChoiceMode", "ChoiceMode"),
-                prop("CodeLength", "decimal"),
-                prop("DefaultPresentation", "string"),
-                prop("Ghost", "string"),
-                prop("Owners", "MDListType", is_list=True),
-                prop("ObjectModule", "ExternalProperty"),
-            ]},
-            enums={"ChoiceMode": ["QuickChoice", "BothWays"]},
-        )
-
-    def test_base_object_first(self):
-        result = variants.specs(self.model(), "Catalog", "Cov", rules())
-        self.assertEqual(result[0]["name"], "Cov")
-        self.assertIsNone(result[0]["property"])
-
-    def test_one_variant_per_domain_value(self):
-        result = variants.specs(self.model(), "Catalog", "Cov", rules())
-        by_property = {}
-        for item in result[1:]:
-            by_property.setdefault(item["property"], []).append(item)
-        self.assertEqual(len(by_property["Hierarchical"]), 2)
-        self.assertEqual(len(by_property["ChoiceMode"]), 2)
-        self.assertEqual(len(by_property["CodeLength"]), 2)
-        # `Ghost` — проба правила `_present`: домен есть, а слота в шаблоне
-        # справочника нет. Правку некуда писать, поэтому варианта нет
-        # (иначе `write_in_properties` упадёт на реальной сборке).
-        self.assertNotIn("Ghost", by_property)
-
-    def test_excluded_and_unsupported_are_skipped(self):
-        result = variants.specs(self.model(), "Catalog", "Cov", rules())
-        properties = {item["property"] for item in result[1:]}
-        self.assertNotIn("Name", properties)
-        self.assertNotIn("Owners", properties)
-        self.assertNotIn("ObjectModule", properties)
-
-    def test_names_are_unique_and_stable(self):
-        first = variants.specs(self.model(), "Catalog", "Cov", rules())
-        second = variants.specs(self.model(), "Catalog", "Cov", rules())
-        names = [item["name"] for item in first]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(names, [item["name"] for item in second])
-
-    def test_synonym_marks_property_and_value(self):
-        result = variants.specs(self.model(), "Catalog", "Cov", rules())
-        variant = next(item for item in result[1:]
-                       if item["property"] == "Hierarchical")
-        self.assertEqual(variant["synonym"]["kind"], "Catalog")
-        self.assertEqual(variant["synonym"]["property"], "Hierarchical")
-        self.assertIn(variant["synonym"]["value"], ("true", "false"))
-        self.assertEqual(variant["synonym"]["role"], "variant")
-
-    def test_property_limit(self):
-        result = variants.specs(self.model(), "Catalog", "Cov", rules(), limit=1)
-        by_property = {}
-        for item in result[1:]:
-            by_property.setdefault(item["property"], []).append(item)
-        self.assertEqual(len(by_property["ChoiceMode"]), 1)
-
-    def test_kind_limit_from_rules(self):
-        result = variants.specs(self.model(), "Catalog", "Cov",
-                                rules(maxValuesByKind={"Catalog": 1}))
-        self.assertEqual(len([item for item in result[1:]
-                              if item["property"] == "ChoiceMode"]), 1)
-
-    def test_manifest(self):
-        result = variants.specs(self.model(), "Catalog", "Cov", rules())
-        summary = variants.manifest(result)
-        self.assertEqual(summary["objects"], len(result))
-        self.assertEqual(summary["count"], len(result) - 1)
-        self.assertEqual(len(summary["variants"]), len(result) - 1)
-        self.assertIn("property", summary["variants"][0])
-        self.assertEqual(summary["properties"], 4)
-        self.assertEqual(summary["by_property"]["DefaultPresentation"], 2)
-
-    def test_companions_are_applied(self):
-        result = variants.specs(
-            self.model(), "Catalog", "Cov",
-            rules(propertyCompanions={"Hierarchical": {"FoldersOnTop": "true"}}))
-        variant = next(item for item in result[1:]
-                       if item["property"] == "Hierarchical")
-        self.assertEqual(variant["companions"], {"FoldersOnTop": "true"})
-        overrides = {name: value for name, value in variant["overrides"]}
-        self.assertIn("FoldersOnTop", overrides)
-        self.assertEqual(overrides["FoldersOnTop"]["inner"], "true")
-        self.assertIn('"companions":{"FoldersOnTop":"true"}', variant["marker"])
-
-    def test_companions_by_kind_and_value(self):
-        result = variants.specs(
-            self.model(), "Catalog", "Cov",
-            rules(propertyDependencies={"Catalog": {"ChoiceMode": {
-                "BothWays": {"Hierarchical": "true"}}}}))
-        both = next(item for item in result[1:]
-                    if item["property"] == "ChoiceMode"
-                    and item["synonym"]["value"] == "BothWays")
-        quick = next(item for item in result[1:]
-                     if item["property"] == "ChoiceMode"
-                     and item["synonym"]["value"] == "QuickChoice")
-        self.assertEqual(both["companions"], {"Hierarchical": "true"})
-        self.assertEqual(quick["companions"], {})
-
-    def test_same_as_default_flag(self):
-        result = variants.specs(self.model(), "Catalog", "Cov", rules())
-        hierarchical = [item for item in result[1:]
-                        if item["property"] == "Hierarchical"]
-        flags = {item["synonym"]["value"]: item["same_as_default"]
-                 for item in hierarchical}
-        self.assertTrue(flags["false"])
-        self.assertFalse(flags["true"])
-
-    def test_explicit_values_override_domain(self):
-        result = variants.specs(self.model(), "Catalog", "Cov",
-                                rules(propertyValues={"DefaultPresentation": ["CovPresentation"]}))
-        masks = [item for item in result[1:] if item["property"] == "DefaultPresentation"]
-        self.assertEqual(len(masks), 1)
-        self.assertEqual(masks[0]["synonym"]["value"], "CovPresentation")
-
-    def test_required_values_drop_empty(self):
-        result = variants.specs(self.model(), "Catalog", "Cov",
-                                rules(requiredValues=["DefaultPresentation"]))
-        masks = [item for item in result[1:] if item["property"] == "DefaultPresentation"]
-        self.assertEqual([item["synonym"]["value"] for item in masks], ["DefaultPresentation"])
-
-    def test_all_values_removes_all_caps(self):
-        many = ["V%d" % i for i in range(15)]
-        model = FakeModel(
-            kinds={"Catalog": [prop("ChoiceMode", "BigEnum")]},
-            enums={"BigEnum": many},
-        )
-        cfg = rules(maxValuesPerProperty=6, maxValuesByKind={"Catalog": 3},
-                    maxValuesByProperty={"ChoiceMode": 4})
-        default = [item for item in variants.specs(model, "Catalog", "Cov", cfg)[1:]
-                   if item["property"] == "ChoiceMode"]
-        self.assertEqual(len(default), 4)
-        full = [item for item in variants.specs(
-            model, "Catalog", "Cov", cfg, all_values=True)[1:]
-            if item["property"] == "ChoiceMode"]
-        self.assertEqual(len(full), 15)
-        explicit = [item for item in variants.specs(
-            model, "Catalog", "Cov", cfg, limit=2, all_values=True)[1:]
-            if item["property"] == "ChoiceMode"]
-        self.assertEqual(len(explicit), 2)
+def _candidate(prop, described, xml_value=None):
+    return {
+        "key": "property:%s=%s" % (prop, described),
+        "family": "property",
+        "property": prop,
+        "value": described,
+        "mode": "",
+        "baseline": "base",
+        "overrides": [{"property": prop,
+                       "value": values.text(xml_value or described)}],
+        "expected_status": "stored",
+    }
 
 
-class RealRules(unittest.TestCase):
-    def test_rules_load(self):
-        data = variants.load_rules()
-        self.assertIn("Name", data["excludedProperties"])
-        self.assertGreater(data["maxValuesPerProperty"], 0)
+def _build(dst, catalog, **kwargs):
+    model = FakeModel()
+    with mock.patch.object(
+            variant_catalog, "collect", return_value=catalog):
+        return variants_build.build(
+            model, catalog["kind"], dst, version="8.3.27.2170",
+            xml_version="2.20", **kwargs)
+
+
+class BuildInvariants(unittest.TestCase):
+    def test_identity_delta_determinism_and_excluded(self):
+        candidates = [
+            _candidate("Global", "true"),
+            _candidate("Privileged", "true"),
+            _candidate("Global", "false"),  # совпадает с базовым
+            {
+                "key": "property:Missing=true", "family": "property",
+                "property": "Missing", "value": "true", "mode": "",
+                "baseline": "base",
+                "overrides": [{"property": "Missing",
+                               "value": values.text("true")}],
+                "expected_status": "stored",
+            },
+        ]
+        catalog = _catalog(candidates)
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "a", Path(tmp) / "b"
+            doc1 = _build(first, catalog)
+            doc2 = _build(second, catalog)
+            self.assertEqual(doc1, doc2)
+            self.assertEqual((first / "CommonModule" / "variants.json").read_bytes(),
+                             (second / "CommonModule" / "variants.json").read_bytes())
+            self.assertEqual(
+                digest.tree_digest(first / "CommonModule"),
+                digest.tree_digest(second / "CommonModule"))
+            root = first / "CommonModule"
+            self.assertEqual(len(doc1["cases"]), 2)
+            self.assertEqual([case["id"] for case in doc1["cases"]], [1, 2])
+            self.assertEqual([case["key"] for case in doc1["cases"]],
+                             ["property:Global=true",
+                              "property:Privileged=true"])
+            reasons = {item["key"]: item["reason"]
+                       for item in doc1["excluded"]}
+            self.assertIn("совпадает", reasons["property:Global=false"])
+            self.assertIn("Missing", reasons["property:Missing=true"])
+            base_xml = (root / "base" / "CommonModules"
+                        / (doc1["identity"]["name"] + ".xml")).read_text(
+                            encoding="utf-8-sig")
+            for case in doc1["cases"]:
+                case_xml = (root / case["dir"] / "CommonModules"
+                            / (doc1["identity"]["name"] + ".xml")).read_text(
+                                encoding="utf-8-sig")
+                self.assertIn(doc1["identity"]["uuid"], case_xml)
+                self.assertIn(doc1["identity"]["marker"], case_xml)
+                self.assertIn(doc1["identity"]["marker"], base_xml)
+                self.assertEqual(len(case["expected_delta"]), 1)
+                self.assertEqual(
+                    case["expected_delta"][0]["xml_path"],
+                    "CommonModule/Properties/%s" % case["property"])
+                self.assertEqual(
+                    case["config_digest"]["tree_sha256"],
+                    digest.tree_digest(root / case["dir"]))
+            self.assertTrue((root / "manifest.json").is_file())
+            self.assertEqual(
+                doc1["cases"][0]["input_sha256"],
+                variants_build.input_digest(
+                    "CommonModule", "property:Global=true",
+                    platform_version="8.3.27.2170", xml_version="2.20",
+                    expected_delta=doc1["cases"][0]["expected_delta"],
+                    baseline_sha256=doc1["base_config_digest"]["tree_sha256"]))
+
+    def test_filters_preserve_full_catalog_numbers(self):
+        catalog = _catalog([
+            _candidate("Global", "true"),
+            _candidate("Privileged", "true"),
+            _candidate("ServerCall", "true"),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            full = _build(Path(tmp) / "full", catalog)
+            ids = {case["key"]: case["id"] for case in full["cases"]}
+            filtered = _build(
+                Path(tmp) / "filtered", catalog, property_filter="Privileged")
+            self.assertEqual(len(filtered["cases"]), 1)
+            case = filtered["cases"][0]
+            self.assertEqual(case["id"], ids["property:Privileged=true"])
+            self.assertEqual(case["dir"], "c/%04d" % case["id"])
+            self.assertFalse(
+                (Path(tmp) / "filtered" / "CommonModule" / "c"
+                 / "0001").exists())
+
+    def test_check_detects_changed_hashes_without_publishing(self):
+        catalog = _catalog([_candidate("Global", "true")])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "set"
+            _build(root, catalog)
+            checked = _build(root, catalog, check=True)
+            self.assertTrue(checked["ok"])
+            self.assertEqual(checked["checked"], 1)
+            changed = _catalog([_candidate("Global", "true",
+                                            xml_value="false")])
+            with self.assertRaises(variants_build.VariantsCheckError):
+                _build(root, changed, check=True)
+            stored = json.loads(
+                (root / "CommonModule" / "variants.json").read_text(
+                    encoding="utf-8"))
+            self.assertEqual(len(stored["cases"]), 1)
+            self.assertIn("true", stored["cases"][0]["key"])
+
+    def test_failed_publish_keeps_existing_set_and_cleans_staging(self):
+        catalog = _catalog([_candidate("Global", "true")])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "out"
+            _build(root, catalog)
+            sentinel = root / "CommonModule" / "sentinel.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            with mock.patch.object(
+                    variants_build, "_write_manifest",
+                    side_effect=RuntimeError("boom")):
+                with self.assertRaises(RuntimeError):
+                    _build(root, catalog)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+            leftovers = [path for path in root.iterdir()
+                         if path.name.startswith("CommonModule.tmp-")]
+            self.assertEqual(leftovers, [])
+
+    def test_default_dst_is_separate_from_matrix(self):
+        args = SimpleNamespace(dst=Path("out/matrix"))
+        self.assertEqual(
+            gen_commands._default_target(args, "variants"),
+            Path("out/variants"))
+
+
+class ExportDeltaCheck(unittest.TestCase):
+    XML = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+        '<CommonModule uuid="11111111-1111-1111-1111-111111111111">'
+        '<Properties><Name>X</Name><Global>%s</Global></Properties>'
+        '</CommonModule></MetaDataObject>'
+    )
+
+    def write(self, root: Path, value: str):
+        target = root / "CommonModules" / "X.xml"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(self.XML % value, encoding="utf-8")
+
+    def document(self):
+        return {
+            "collection": "CommonModules",
+            "kind": "CommonModule",
+            "identity": {"name": "X",
+                         "uuid": "11111111-1111-1111-1111-111111111111"},
+        }
+
+    def case(self, delta):
+        return {"expected_delta": delta}
+
+    def test_export_delta_matches_expected(self):
+        from xgen.verify import variants as verify_variants
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base, case = Path(tmp) / "base", Path(tmp) / "case"
+            self.write(base, "false")
+            self.write(case, "true")
+            delta = [{
+                "file": "CommonModules/X.xml",
+                "xml_path": "CommonModule/Properties/Global",
+                "from": "false", "to": "true",
+            }]
+            checked = verify_variants._check_export_delta(
+                base, case, self.document(), self.case(delta))
+        self.assertEqual(checked["mode"], "ibcmd-export")
+        self.assertEqual(len(checked["properties"]), 1)
+
+    def test_export_delta_rejects_missing_and_extra_changes(self):
+        from xgen.verify import variants as verify_variants
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base, case = Path(tmp) / "base", Path(tmp) / "case"
+            self.write(base, "false")
+            self.write(case, "true")
+            delta = [{
+                "file": "CommonModules/X.xml",
+                "xml_path": "CommonModule/Properties/Global",
+                "from": "false", "to": "true",
+            }]
+            with self.assertRaises(verify_variants.VariantsVerifyError):
+                verify_variants._check_export_delta(
+                    base, base, self.document(), self.case(delta))
+            extra = case / "CommonModules" / "Other.xml"
+            extra.write_text("<MetaDataObject/>", encoding="utf-8")
+            with self.assertRaises(verify_variants.VariantsVerifyError):
+                verify_variants._check_export_delta(
+                    base, case, self.document(), self.case(delta))
+
+
+class CatalogClassification(unittest.TestCase):
+    def test_property_selection_and_exclusions(self):
+        specs = [
+            {"property": None, "name": "Base"},
+            {"property": "Global", "name": "Case1",
+             "synonym": {"value": "true"},
+             "overrides": [("Global", values.text("true"))]},
+            {"property": "Global", "name": "Case2",
+             "synonym": {"value": "false"}, "same_as_default": True,
+             "overrides": [("Global", values.text("false"))]},
+            {"property": "StandardAttributes.Description.Length",
+             "name": "Case3", "synonym": {"value": "20"},
+             "overrides": [{"owner": [{"standard": True,
+                                       "name": "Description"}],
+                            "property": "Length",
+                            "value": values.text("20")}]},
+            {"property": "Predefined.name", "name": "Case4",
+             "predefined": [{"name": "X"}],
+             "synonym": {"value": "X"}},
+        ]
+        with mock.patch.object(
+                variant_catalog.variants, "specs", return_value=specs):
+            cases, excluded = variant_catalog.property_cases(
+                None, "CommonModule", "Base", rules={})
+        self.assertEqual(
+            [item["key"] for item in cases],
+            ["property:Global=true",
+             "standard:StandardAttributes.Description.Length=20"])
+        reasons = {item["property"]: item["reason"] for item in excluded}
+        self.assertIn("совпадает", reasons["Global"])
+        self.assertIn("predefined", reasons["Predefined.name"])
+
+    def test_property_filter_matches_prefix(self):
+        cases = [
+            {"family": "property", "property": "CodeLength"},
+            {"family": "property", "property": "CodeSeries"},
+            {"family": "child", "property": "Attribute.Comment"},
+        ]
+        self.assertEqual(
+            len(variant_catalog.select(cases, property_filter="Code")), 2)
+        self.assertEqual(
+            len(variant_catalog.select(cases, family_filter="child")), 1)
 
 
 if __name__ == "__main__":
