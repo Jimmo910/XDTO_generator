@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .. import children, generate, identity, paths, values
+from .. import children, generate, identity, languages, paths, values
 from ..render import det_uuid, template_set
 from . import variants
 
@@ -82,7 +82,7 @@ def tabular_attribute_specs(model, parent_kind: str, rules: dict,
 
 
 def _synonym(name: str) -> list[dict]:
-    return [{"lang": "ru", "content": name}]
+    return languages.items(name)
 
 
 SERVICE_KEYS = {

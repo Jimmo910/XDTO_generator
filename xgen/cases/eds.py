@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from .. import children, generate, identity, paths, values, versioning
+from .. import children, generate, identity, languages, paths, values, versioning
 from ..bodies import files as body_files
 from ..render import det_uuid, template_set
 from . import variants
@@ -45,6 +45,7 @@ def _present(text: str, prop) -> bool:
 
 def _field(kind: str, owner: str, name: str = FIELD) -> dict:
     data = children.child_data("Field", name, kind, owner)
+    data["synonym"] = languages.items("Поле update DBCfg")
     data["type"] = values.fragment("string_type")
     data["fillValue"] = '<FillValue xsi:type="xs:string"/>'
     # Поле EDS обязано иметь имя в источнике данных.
@@ -396,8 +397,7 @@ def render(eds_name: str, spec: dict) -> tuple[str, dict]:
                   "functions": [{"uuid": det_uuid("Function", eds_name,
                                                   FUNCTION),
                                  "name": FUNCTION,
-                                 "synonym": [{"lang": "ru",
-                                              "content": FUNCTION}],
+                                 "synonym": languages.items(FUNCTION),
                                  "type": values.fragment("string_type")}]})
     files = {}
     target = spec["eds_target"]

@@ -16,25 +16,10 @@ from .. import form_model, languages, paths, versioning
 from ..errors import XgenError
 
 MAX_ID = re.compile(r'id="(-?\d+)"')
-_V8_RU_ITEM = re.compile(
-    r"(?P<indent>[ \t]*)<v8:item>\s*<v8:lang>ru</v8:lang>\s*"
-    r"<v8:content>(?P<text>[^<]*)</v8:content>\s*</v8:item>")
 
 
 def _localize_items(fragment: str) -> str:
-    if languages.is_default():
-        return fragment
-
-    def _expand(match: re.Match) -> str:
-        indent = match.group("indent")
-        text = match.group("text")
-        return "\n".join(
-            "%s<v8:item>\n%s\t<v8:lang>%s</v8:lang>\n"
-            "%s\t<v8:content>%s</v8:content>\n%s</v8:item>"
-            % (indent, indent, code, indent, text, indent)
-            for code in languages.current())
-
-    return _V8_RU_ITEM.sub(_expand, fragment)
+    return languages.localize_xml_items(fragment)
 
 
 class FormError(XgenError):

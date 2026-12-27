@@ -67,10 +67,12 @@ class BuildKind(unittest.TestCase):
     def setUpClass(cls):
         from xgen.model import platform, xdto
 
-        if not platform.candidates():
-            raise unittest.SkipTest("платформа 1С не установлена")
-        cls.model = xdto.XDToModel.from_platform_bin(
-            platform.find("8.3.27.2214"))
+        try:
+            cls.version = platform.version_for_xml("2.20")
+            cls.model = xdto.XDToModel.from_platform_bin(
+                platform.find(cls.version))
+        except Exception as error:  # noqa: BLE001 - нет нужной платформы
+            raise unittest.SkipTest(str(error))
 
     def test_byte_identical_rebuild_and_full_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,7 +187,7 @@ class BuildKind(unittest.TestCase):
             error = io.StringIO()
             with contextlib.redirect_stderr(error):
                 rc = cli.main(["gen", "pairwise", "--kind", "all", "--limit", "1",
-                               "--version", "8.3.27.2214", "--dst", str(out)])
+                               "--version", self.version, "--dst", str(out)])
             self.assertEqual(rc, 2)
             self.assertIn("нет тестовых объектов", error.getvalue())
             self.assertFalse(out.exists())
@@ -197,13 +199,42 @@ class BuildKind(unittest.TestCase):
             dst = Path(tmp) / "cli_all"
             rc = cli.main([
                 "gen", "pairwise", "--limit", "2",
-                "--version", "8.3.27.2214", "--xml-version", "2.20",
+                "--version", self.version, "--xml-version", "2.20",
                 "--dst", str(dst),
             ])
             self.assertEqual(rc, 0)
             stored = json.loads(
                 (dst / "pairwise.json").read_text(encoding="utf-8"))
             self.assertEqual(stored["kind"], "all")
+
+    def test_cli_pairwise_default_dst_is_not_matrix(self):
+        import contextlib
+        import io
+        import os
+
+        from xgen import cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            matrix = root / "out" / "matrix"
+            matrix.mkdir(parents=True)
+            sentinel = matrix / "sentinel.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            old = os.getcwd()
+            os.chdir(root)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = cli.main([
+                        "gen", "pairwise", "--kind", "CommonModule",
+                        "--limit", "2", "--version", self.version,
+                        "--xml-version", "2.20",
+                    ])
+            finally:
+                os.chdir(old)
+            self.assertEqual(rc, 0)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+            self.assertTrue(
+                (root / "out" / "pairwise" / "pairwise.json").is_file())
 
     def test_eds_subkinds_shared_and_only_forwarded_in_all_mode(self):
         from xgen import generate

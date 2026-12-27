@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import defaults, identity, paths, textio, values, versioning
+from .. import defaults, identity, languages, paths, textio, values, versioning
 from ..errors import XgenError
 from ..modelfilter import filter_model
 from . import variants
@@ -185,7 +185,7 @@ def _special_states(prop, model=None) -> list[dict] | None:
     """Значения списков, которые можно заполнить без дочерних объектов."""
     empty = _markup("")
     if prop.name == "DefaultLanguage":
-        return [_markup("Language.Русский")]
+        return [_markup("Language." + languages.default_name())]
     if prop.name == "AdditionalFullTextSearchDictionaries":
         one = _markup(_ref_items("Constant", ["Константа_Конфигурация"]))
         two = _markup(_ref_items(

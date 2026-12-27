@@ -159,11 +159,77 @@ def _check_collision(document: dict, report: dict, mapping: str) -> dict:
             "properties": [], "states": states}
 
 
+def _check_structural(document: dict, report: dict) -> dict:
+    """Сверить отчёт структурного кейса с заявленным `expected_compare`."""
+    expected = document["object"]
+    names = {expected["name"]}
+    if expected.get("right_name"):
+        names.add(expected["right_name"])
+    objects = list(report.get("objects", []))
+    top, rest = [], []
+    for item in objects:
+        full = item.get("full_name") or ""
+        prefix = full.rsplit(".", 1)[0] if "." in full else ""
+        if "." not in prefix:
+            top.append(item)
+        else:
+            rest.append(item)
+    unexpected = [item for item in top if item.get("name") not in names]
+    top_names = {item["full_name"] for item in top}
+    unexpected += [
+        item for item in rest
+        if not any(item["full_name"].startswith(name + ".")
+                   for name in top_names)
+    ]
+    if unexpected:
+        raise PairVerifyError(
+            "лишние объекты в отчёте: %s"
+            % ", ".join(item["full_name"] for item in unexpected[:3]))
+    actual = {
+        "objects": len(top),
+        "changed": sum(1 for item in top if item["state"] == "changed"),
+        "added": sum(1 for item in rest
+                     if item["state"] == "only_in_second"),
+        "deleted": sum(1 for item in rest
+                       if item["state"] == "only_in_first"),
+        "order_only": len({
+            root["full_name"] for root in top
+            if root["state"] == "order_changed" or any(
+                child["state"] == "order_changed"
+                and child["full_name"].startswith(root["full_name"] + ".")
+                for child in rest)
+        }),
+    }
+    declared = {key: int(document["expected_compare"].get(key, 0))
+                for key in actual}
+    if actual != declared:
+        raise PairVerifyError(
+            "отчёт не совпал с expected_compare: ожидалось %s, получено %s"
+            % (declared, actual))
+    if len(top) != 1:
+        raise PairVerifyError(
+            "ожидался один объект %s, найдено %d"
+            % (expected["name"], len(top)))
+    changed = top[0]
+    if actual["changed"] and not changed["properties"] \
+            and not (actual["added"] or actual["deleted"]
+                     or actual["order_only"]):
+        raise PairVerifyError("у объекта нет изменённых свойств в отчёте")
+    return {
+        "object": changed["full_name"],
+        "kind": changed["kind"],
+        "properties": changed["properties"],
+    }
+
+
 def check_report(document: dict, report: dict, *, mapping: str | None = None) -> dict:
     """Проверить фактические различия с учётом сценария и сопоставления."""
     if document.get("case") == "structural/collision":
         return _check_collision(
             document, report, mapping or document.get("compare_mapping") or "ByObjectIDs")
+    if (str(document.get("case") or "").startswith("structural/")
+            and document.get("expected_compare") is not None):
+        return _check_structural(document, report)
     expected = document["object"]
     objects = list(report.get("objects", []))
     root = report.get("configuration")

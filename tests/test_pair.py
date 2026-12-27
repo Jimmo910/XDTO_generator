@@ -144,6 +144,63 @@ class VerifyPairMerge(unittest.TestCase):
             self.assertEqual(seen["left"], pair_dir / "left")
             self.assertEqual(seen["expected_tree"], pair_dir / "left")
 
+    def test_cli_verify_pair_merge_updates_compare_status(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        from xgen import cli
+        from xgen.pair import merge
+        from xgen.verify import pair as pair_verify
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pair_dir = Path(tmp) / "pair"
+            pair_dir.mkdir()
+            (pair_dir / "left").mkdir()
+            (pair_dir / "right").mkdir()
+            (pair_dir / "pair.json").write_text(
+                json.dumps({
+                    "case": "same-uuid/same-name/property",
+                    "object": {"name": "Catalog_X"},
+                    "delta": [],
+                    "expected_merge": {},
+                }),
+                encoding="utf-8")
+
+            def fake_verify(*_args, **_kwargs):
+                result = {
+                    "evidence": {"status": "platform_proven"},
+                    "compare": {"object": "Catalog.Catalog_X",
+                                "properties": []},
+                }
+                (pair_dir / "compare.json").write_text(
+                    json.dumps(result, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8")
+                return result
+
+            def fake_merge(*_args, **_kwargs):
+                return {"schema_version": 1, "invariant": "I10",
+                        "status": "merge_mismatch"}
+
+            with mock.patch.object(
+                    pair_verify, "verify", side_effect=fake_verify), \
+                 mock.patch.object(
+                    merge, "verify_merge", side_effect=fake_merge), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                rc = cli.main([
+                    "verify", "pair", "--set", str(pair_dir),
+                    "--version", "8.3.27.2214",
+                    "--work", str(Path(tmp) / "work"),
+                    "--ibcmd", "ibcmd", "--designer", "1cv8", "--merge",
+                ])
+            self.assertEqual(rc, 2)
+            stored = json.loads((pair_dir / "compare.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(stored["evidence"]["status"], "merge_mismatch")
+            self.assertEqual(stored["merge"]["status"], "merge_mismatch")
+            self.assertTrue((pair_dir / "merge.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

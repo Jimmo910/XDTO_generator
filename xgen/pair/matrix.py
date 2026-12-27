@@ -22,7 +22,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .. import versioning
+from .. import languages, versioning
 from ..errors import XgenError
 from ..proof import digest
 from . import build as pair_build
@@ -564,8 +564,7 @@ def child_pairs(model, kind: str, *, rules: dict | None = None,
                         "uuid": det_uuid("Function", parent,
                                          eds_cases.FUNCTION),
                         "name": eds_cases.FUNCTION,
-                        "synonym": [{"lang": "ru",
-                                     "content": eds_cases.FUNCTION}],
+                        "synonym": languages.items(eds_cases.FUNCTION),
                         "type": values.fragment("string_type"),
                     }],
                 }
@@ -663,8 +662,7 @@ def child_pairs(model, kind: str, *, rules: dict | None = None,
                 "functions": [{
                     "uuid": det_uuid("Function", parent, eds_cases.FUNCTION),
                     "name": eds_cases.FUNCTION,
-                    "synonym": [{"lang": "ru",
-                                 "content": eds_cases.FUNCTION}],
+                    "synonym": languages.items(eds_cases.FUNCTION),
                     "type": _values.fragment("string_type"),
                 }],
             }
@@ -1590,8 +1588,8 @@ def _build(model, kind, dst, *, limit: int | None = None,
         objects += [(spec["kind"], spec["name"]) for spec in helper_specs]
         uuids = {(item["kind"], item["name"]): item["uuid"]
                  for item in planned}
-        synonyms = {(item["kind"], item["name"]): [
-            {"lang": "ru", "content": item["marker"]}] for item in planned}
+        synonyms = {(item["kind"], item["name"]): languages.items(item["marker"])
+                    for item in planned}
         markers = {(item["kind"], item["name"]): item["marker"]
                    for item in planned}
         children = {(item["kind"], item["name"]): item["children"]
@@ -1608,8 +1606,8 @@ def _build(model, kind, dst, *, limit: int | None = None,
             key = (spec["kind"], spec["name"])
             # Маркер служебным не передаём: общий `UpdateDBCfg` дал бы
             # одинаковые генерируемые типы (как в `combine`).
-            synonyms[key] = [{"lang": "ru",
-                              "content": spec.get("marker") or spec["name"]}]
+            synonyms[key] = languages.items(
+                spec.get("marker") or spec["name"])
             children[key] = helper_cases.children(spec)
             write_items = [item for item in planned
                            if item.get("property") == "WriteMode"]

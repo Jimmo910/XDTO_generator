@@ -13,7 +13,7 @@ from xgen.bodies import files as body_files
 from xgen.bodies import forms as form_bodies
 from xgen.commands import combine, gen
 from xgen.errors import XgenError
-from xgen.model import xdto
+from xgen.model import platform, xdto
 
 
 class LanguageContext(unittest.TestCase):
@@ -124,13 +124,55 @@ class LocalizedXml(unittest.TestCase):
                     with_struct.count("<v8:lang>%s</v8:lang>" % code), 2)
 
 
+class LocalizationCoverage(unittest.TestCase):
+    def test_raw_child_and_service_synonyms_follow_languages(self):
+        from xgen.cases import eds, expand, nested, recalculations
+
+        with languages.use("ru,en,ro"):
+            child = expand.child_data(
+                "Attribute", {"name": "A", "synonym": "Синоним"},
+                "Catalog", "Cat")
+            self.assertEqual([item["lang"] for item in child["synonym"]],
+                             ["ru", "en", "ro"])
+            self.assertEqual({item["content"] for item in child["synonym"]},
+                             {"Синоним"})
+            default = expand.child_data(
+                "Attribute", {"name": "A"}, "Catalog", "Cat")
+            self.assertEqual({item["content"] for item in default["synonym"]},
+                             {"A"})
+
+            _, recalc = recalculations.render_case("Reg", None, None, rules={})
+            for code in ("ru", "en", "ro"):
+                self.assertIn("<v8:lang>%s</v8:lang>" % code, recalc)
+
+            table = generate.render_child(
+                "ExternalDataSource", "Table",
+                eds.table_variant("EDS"), xml_version="2.20")
+            counts = [table.count("<v8:lang>%s</v8:lang>" % code)
+                      for code in ("ru", "en", "ro")]
+            self.assertGreater(counts[0], 0)
+            self.assertEqual(len(set(counts)), 1)
+
+            method = nested._service_child("Method", "Method_1")
+            self.assertEqual([item["lang"] for item in method["synonym"]],
+                             ["ru", "en", "ro"])
+
+
 class ConfigurationGeneration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            cls.version = platform.version_for_xml("2.20")
+            cls.model = xdto.XDToModel.from_platform_bin(
+                platform.find(cls.version))
+        except Exception as error:  # noqa: BLE001 - нет нужной платформы
+            raise unittest.SkipTest(str(error))
+
     def test_build_configuration_default_ru_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            model = xdto.XDToModel.from_source("8.3.27.2214")
             generate.build_configuration(
-                root, [("Catalog", "Cat1")], name="Cfg", model=model)
+                root, [("Catalog", "Cat1")], name="Cfg", model=self.model)
             cfg = (root / "Configuration.xml").read_text(encoding="utf-8-sig")
             self.assertEqual(cfg.count("<Language>"), 1)
             self.assertIn("<DefaultLanguage>Language.Русский</DefaultLanguage>",
@@ -141,10 +183,10 @@ class ConfigurationGeneration(unittest.TestCase):
     def test_build_configuration_multilang_with_help(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            model = xdto.XDToModel.from_source("8.3.27.2214")
             with languages.use("ru,en,ro"):
                 generate.build_configuration(
-                    root, [("Catalog", "Cat1")], name="Cfg", model=model,
+                    root, [("Catalog", "Cat1")], name="Cfg",
+                    model=self.model,
                     object_options={("Catalog", "Cat1"): {"external": True}})
             cfg = (root / "Configuration.xml").read_text(encoding="utf-8-sig")
             self.assertIn("<DefaultLanguage>Language.Русский</DefaultLanguage>",
@@ -167,10 +209,10 @@ class ConfigurationGeneration(unittest.TestCase):
     def test_custom_default_language_order(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            model = xdto.XDToModel.from_source("8.3.27.2214")
             with languages.use("en,ru"):
                 generate.build_configuration(
-                    root, [("Catalog", "Cat1")], name="Cfg", model=model)
+                    root, [("Catalog", "Cat1")], name="Cfg",
+                    model=self.model)
             cfg = (root / "Configuration.xml").read_text(encoding="utf-8-sig")
             self.assertIn("<DefaultLanguage>Language.English</DefaultLanguage>",
                           cfg)
@@ -181,16 +223,29 @@ class ConfigurationGeneration(unittest.TestCase):
     def test_combine_build_multilang(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            model = xdto.XDToModel.from_source("8.3.27.2214")
             combine.build(
                 root, xml_version="2.20", limit=1, with_forms=False,
-                kinds=["Catalog"], model=model, langs="ru,en")
+                kinds=["Catalog"], model=self.model, langs="ru,en")
             cfg = (root / "Configuration.xml").read_text(encoding="utf-8-sig")
             self.assertIn("<Language>English</Language>", cfg)
             self.assertIn("<Language>Русский</Language>", cfg)
             self.assertEqual(
                 sorted(p.name for p in (root / "Languages").iterdir()),
                 ["English.xml", "Русский.xml"])
+
+    def test_configuration_default_language_follows_active_languages(self):
+        from xgen.cases import configuration
+
+        for codes, expected in (("en", "English"),
+                                ("en,ro", "English"),
+                                ("ru,en", "Русский")):
+            with self.subTest(codes=codes), languages.use(codes):
+                spec = next(
+                    item for item in configuration.specs(
+                        self.model, limit=1, bodies=False)
+                    if item["property"] == "DefaultLanguage")
+                self.assertEqual(spec["value"]["inner"],
+                                 "Language." + expected)
 
     def test_cli_rejects_invalid_language(self):
         stderr = io.StringIO()

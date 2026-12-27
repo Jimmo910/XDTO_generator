@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
-from .. import paths, values
+from .. import languages, paths, values
 from . import expand
 
 RULES_FILE = "update_dbcfg.json"
@@ -259,8 +259,7 @@ def build(dst, model, objects, version: str | None = None) -> list:
         # генерируемые типы двух объектов одного вида совпадут.
         written.extend(generate.build_object(
             spec["kind"], spec["name"], dst, model=model, version=version,
-            synonym=[{"lang": "ru", "content": spec.get("marker") or
-                      spec["name"]}],
+            synonym=languages.items(spec.get("marker") or spec["name"]),
             children=children(spec),
             modules=spec.get("modules", False), help=False))
     return written

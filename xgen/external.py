@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import difflib
+import shutil
 from pathlib import Path
 
 from . import children as child_data
@@ -112,6 +113,10 @@ def build(kind: str, name: str | None, dst, *, model=None,
         model = xdto.XDToModel.from_platform_bin(platform.find(version))
     root = Path(dst)
     obj_dir = root / name
+    if obj_dir.is_dir():
+        shutil.rmtree(obj_dir)
+    elif obj_dir.exists():
+        obj_dir.unlink()
     with versioning.use(xml_version), versioning.use_model(model):
         if minimal:
             attrs, sections, form_name = (), (), None
@@ -148,7 +153,7 @@ def build(kind: str, name: str | None, dst, *, model=None,
                 obj_dir / "Ext" / "ObjectModule.bsl",
                 body_files.module("ObjectModule", kind, name)))
         if with_help:
-            for rel, content in body_files.help_files("ru").items():
+            for rel, content in body_files.help_files().items():
                 written.append(textio.write_body(obj_dir / rel, content))
         if form_name:
             form_meta = generate.render_child(
@@ -197,11 +202,17 @@ def verify(designer_exe, kind: str, name: str, source_dir, work_dir,
     work = Path(work_dir).resolve()
     work.mkdir(parents=True, exist_ok=True)
     infobase = Path(ib).resolve() if ib else (work / "ib")
+    if ib is None and infobase.exists():
+        shutil.rmtree(infobase)
     if not (infobase / "1Cv8.1CD").is_file():
         designer.create_infobase(designer_exe, work, infobase, timeout=timeout)
     ext = extension_of(kind)
     bin_file = work / ("%s%s" % (name, ext))
+    if bin_file.exists():
+        bin_file.unlink()
     dump_dir = work / "dump"
+    if dump_dir.exists():
+        shutil.rmtree(dump_dir)
     designer.load_external(designer_exe, work, infobase,
                            source / ("%s.xml" % name), bin_file,
                            timeout=timeout)

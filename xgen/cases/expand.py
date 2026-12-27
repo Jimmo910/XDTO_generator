@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from .. import children, values
+from .. import children, languages, values
 
 # Коллекция -> вид ребёнка.
 CHILD_KINDS = {
@@ -112,7 +112,7 @@ def text_value(value):
 
 def _synonym(raw, name: str) -> list[dict]:
     if raw is None:
-        return [{"lang": "ru", "content": name}]
+        return languages.items(name)
     if isinstance(raw, str):
-        return [{"lang": "ru", "content": raw}]
-    return list(raw)
+        return languages.items(raw)
+    return languages.expand_items(list(raw))
