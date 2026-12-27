@@ -89,5 +89,61 @@ class Build(unittest.TestCase):
             make(property_name="NoSuchProperty")
 
 
+class VerifyPairMerge(unittest.TestCase):
+    def test_cli_verify_pair_merge_uses_expected_side(self):
+        from unittest import mock
+
+        from xgen import cli
+        from xgen.pair import merge
+        from xgen.verify import pair as pair_verify
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pair_dir = Path(tmp) / "pair"
+            pair_dir.mkdir()
+            (pair_dir / "left").mkdir()
+            (pair_dir / "right").mkdir()
+            (pair_dir / "pair.json").write_text(
+                json.dumps({
+                    "case": "structural/collision",
+                    "object": {"name": "Catalog_X"},
+                    "delta": [],
+                    "expected_merge": {
+                        "expected_side": "left",
+                        "objects": ["Catalog.Catalog_X"],
+                    },
+                }),
+                encoding="utf-8")
+            seen = {}
+
+            def fake_verify(*_args, **_kwargs):
+                return {
+                    "evidence": {"status": "platform_proven"},
+                    "compare": {"object": "Catalog.Catalog_X",
+                                "properties": []},
+                }
+
+            def fake_merge(_ib, _designer, left, _right, _work, **kwargs):
+                seen["left"] = Path(left)
+                seen["expected_tree"] = (
+                    Path(kwargs["expected_tree"])
+                    if kwargs.get("expected_tree") else None)
+                return {"schema_version": 1, "invariant": "I10",
+                        "status": "platform_proven"}
+
+            with mock.patch.object(
+                    pair_verify, "verify", side_effect=fake_verify), \
+                 mock.patch.object(
+                    merge, "verify_merge", side_effect=fake_merge):
+                rc = cli.main([
+                    "verify", "pair", "--set", str(pair_dir),
+                    "--version", "8.3.27.2214",
+                    "--work", str(Path(tmp) / "work"),
+                    "--ibcmd", "ibcmd", "--designer", "1cv8", "--merge",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(seen["left"], pair_dir / "left")
+            self.assertEqual(seen["expected_tree"], pair_dir / "left")
+
+
 if __name__ == "__main__":
     unittest.main()
