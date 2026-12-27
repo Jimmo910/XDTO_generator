@@ -489,24 +489,46 @@ def verify(ibcmd_exe, designer_exe, set_dir, work, *,
                 if not ok:
                     raise VariantsVerifyError(
                         "экспорт варианта: %s" % platform.first_error(output))
-                report_file = case_work / "compare.report.txt"
-                parsed = designer.compare_cfg(
-                    designer_exe, case_work / "designer", main_ib, case_cf,
-                    report_file, mapping="ByObjectIDs",
-                    report_type=report_type, language=language)
-                checked = _check_report(document, case, parsed)
-                normalization = pair_verify.compare_platform(
-                    case_dir, case_platform)
                 report_txt = "cmp/%04d.report.txt" % case_id
                 report_json = "cmp/%04d.report.json" % case_id
                 target_txt = manifest.safe_target(
                     set_dir, set_dir / report_txt)
                 target_txt.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(report_file, target_txt)
-                manifest.write_within(
-                    set_dir, set_dir / report_json,
-                    {"checked": checked, "report": parsed})
-                mode = "compare_cfg"
+                expected_delta = case.get("expected_delta") or []
+                file_only = bool(expected_delta) and all(
+                    not item.get("xml_path") and not item.get("change")
+                    for item in expected_delta)
+                if file_only:
+                    # /CompareCfg не показывает изменения бинарных и
+                    # модульных тел (например, Interface.bin): сверяем
+                    # дельту платформенных выгрузок.
+                    checked = _check_export_delta(
+                        base_export, case_platform, document, case)
+                    normalization = pair_verify.compare_platform(
+                        case_dir, case_platform)
+                    payload = {"checked": checked,
+                               "mode": "ibcmd-export"}
+                    target_txt.write_text(
+                        json.dumps(payload, ensure_ascii=False,
+                                   indent=2) + "\n",
+                        encoding="utf-8")
+                    manifest.write_within(
+                        set_dir, set_dir / report_json, payload)
+                    mode = "ibcmd_export"
+                else:
+                    report_file = case_work / "compare.report.txt"
+                    parsed = designer.compare_cfg(
+                        designer_exe, case_work / "designer", main_ib,
+                        case_cf, report_file, mapping="ByObjectIDs",
+                        report_type=report_type, language=language)
+                    checked = _check_report(document, case, parsed)
+                    normalization = pair_verify.compare_platform(
+                        case_dir, case_platform)
+                    shutil.copy2(report_file, target_txt)
+                    manifest.write_within(
+                        set_dir, set_dir / report_json,
+                        {"checked": checked, "report": parsed})
+                    mode = "compare_cfg"
             else:
                 ok, output = platform.export_config(
                     ibcmd_exe, case_main, case_ib, case_platform)

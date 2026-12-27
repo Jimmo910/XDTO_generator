@@ -344,6 +344,40 @@ class ExportDeltaCheck(unittest.TestCase):
                 verify_variants._check_export_delta(
                     base, case, self.document(), self.case(delta))
 
+    def test_export_delta_file_only_body(self):
+        from xgen.verify import variants as verify_variants
+
+        base_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            '<Interface uuid="11111111-1111-1111-1111-111111111111">'
+            '<Properties><Name>X</Name></Properties>'
+            '</Interface></MetaDataObject>'
+        )
+        document = {
+            "collection": "Interfaces", "kind": "Interface",
+            "identity": {"name": "X",
+                         "uuid": "11111111-1111-1111-1111-111111111111"},
+        }
+        relative = "Interfaces/X/Ext/Interface.bin"
+        delta = [{
+            "file": relative, "xml_path": None,
+            "from": None, "to": "present",
+        }]
+        with tempfile.TemporaryDirectory() as tmp:
+            base, case = Path(tmp) / "base", Path(tmp) / "case"
+            for root in (base, case):
+                path = root / "Interfaces" / "X.xml"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(base_xml, encoding="utf-8")
+            body = case / relative
+            body.parent.mkdir(parents=True, exist_ok=True)
+            body.write_bytes(b"\x01\x02")
+            checked = verify_variants._check_export_delta(
+                base, case, document, {"expected_delta": delta})
+        self.assertEqual(checked["mode"], "ibcmd-export")
+        self.assertEqual(checked["properties"], [])
+
     def test_export_delta_presence(self):
         from xgen.verify import variants as verify_variants
 
