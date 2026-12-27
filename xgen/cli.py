@@ -644,7 +644,11 @@ def main(argv=None) -> int:
     p_gen.add_argument("--property")
     p_gen.add_argument("--family",
                        help="фильтр семейств gen variants: property, standard, "
-                            "child, nested, body, ... (через запятую)")
+                            "child, nested, body, ... (через запятую); "
+                            "standard включается только явно")
+    p_gen.add_argument("--with-standard", action="store_true",
+                       help="gen variants: включить семейство standard "
+                            "(по умолчанию отключено)")
     p_gen.add_argument("--check", action="store_true",
                        help="gen variants: сверить хеши с variants.json без платформы")
     p_gen.add_argument("--force-verify", action="store_true",

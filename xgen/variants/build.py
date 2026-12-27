@@ -453,10 +453,27 @@ def _helper_specs(model, kind: str, base: dict,
             names.add(spec["name"])
     if not names:
         return []
-    blobs = [json.dumps(spec, ensure_ascii=False)
-             for spec in all_specs if spec["name"] in names]
-    names |= helper_cases.referenced_names(blobs)
-    return [spec for spec in all_specs if spec["name"] in names]
+    selected = set(names)
+    for _ in range(len(all_specs) + 1):
+        rendered = []
+        for spec in all_specs:
+            if spec["name"] not in selected:
+                continue
+            try:
+                rendered.append(generate.render_object(
+                    spec["kind"], spec["name"],
+                    synonym=languages.items(spec.get("marker")
+                                            or spec["name"]),
+                    marker=spec.get("marker"),
+                    children=helper_cases.children(spec),
+                    xml_version=xml_version, model=model))
+            except Exception:  # noqa: BLE001 - helper не собрался
+                continue
+        updated = selected | helper_cases.referenced_names(rendered)
+        if updated == selected:
+            break
+        selected = updated
+    return [spec for spec in all_specs if spec["name"] in selected]
 
 
 def _target_body_files(kind: str,
@@ -671,7 +688,7 @@ def build(model, kind: str, dst, *, version: str | None = None,
           family_filter: str | None = None,
           all_values: bool = False, compatibility: str | None = None,
           bodies: bool = False, config_name: str = "Конфигурация",
-          check: bool = False) -> dict:
+          check: bool = False, include_standard: bool = False) -> dict:
     """Собрать набор вариантов вида в `<dst>/<Kind>/`."""
     root = Path(dst) / kind
     root.parent.mkdir(parents=True, exist_ok=True)
@@ -685,6 +702,7 @@ def build(model, kind: str, dst, *, version: str | None = None,
                 family_filter=family_filter, all_values=all_values,
                 compatibility=compatibility, bodies=bodies,
                 config_name=config_name, check=check,
+                include_standard=include_standard,
                 previous_root=root)
         if check:
             return document
@@ -699,10 +717,14 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
            xml_version: str, limit: int | None,
            property_filter: str | None, family_filter: str | None,
            all_values: bool, compatibility: str | None, bodies: bool,
-           config_name: str, check: bool, previous_root: Path) -> dict:
+           config_name: str, check: bool, include_standard: bool,
+           previous_root: Path) -> dict:
+    include_standard = (include_standard
+                        or variant_catalog.family_requested(
+                            family_filter, "standard"))
     catalog = variant_catalog.collect(
         model, kind, limit=limit, all_values=all_values, bodies=bodies,
-        config_name=config_name)
+        config_name=config_name, include_standard=include_standard)
     base = catalog["identity"]
     base_children = catalog["base_children"]
     profiles = catalog.get("baselines") or {}

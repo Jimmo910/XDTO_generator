@@ -11,10 +11,10 @@ from __future__ import annotations
 import re
 
 from .. import children as child_nodes
-from .. import generate, identity, languages, values
+from .. import generate, identity, languages, paths, values
 from ..bodies import files as body_files
 from ..errors import XgenError
-from ..render import det_uuid
+from ..render import det_uuid, template_set
 from . import bodies as body_cases
 from . import children as child_cases
 from . import eds as eds_cases
@@ -90,11 +90,20 @@ def _excluded(property_name: str | None, family: str, reason: str,
             "value": value, "reason": reason}
 
 
+def family_requested(family_filter: str | None, family: str) -> bool:
+    if not family_filter:
+        return False
+    return family in {item.strip()
+                      for item in str(family_filter).split(",")
+                      if item.strip()}
+
+
 def property_cases(model, kind: str, base_name: str, *,
                    rules: dict | None = None,
                    limit: int | None = None,
                    all_values: bool = False,
-                   base_children: dict | None = None):
+                   base_children: dict | None = None,
+                   include_standard: bool = False):
     """Кейсы свойств объекта (и стандартных реквизитов) из `variants.specs`."""
     rules = rules or variants.load_rules()
     specs = variants.specs(model, kind, base_name, rules, limit,
@@ -107,6 +116,13 @@ def property_cases(model, kind: str, base_name: str, *,
             continue
         family = _family(spec)
         described = _described(spec)
+        if family == "standard" and not include_standard:
+            excluded.append(_excluded(
+                prop, family,
+                "семейство standard отключено по умолчанию; "
+                "включите --family standard или --with-standard",
+                described))
+            continue
         if family not in ("property", "standard"):
             excluded.append(_excluded(
                 prop, family,
@@ -173,9 +189,6 @@ def child_property_cases(model, kind: str, base: dict,
         if child_kind not in child_nodes.LISTS:
             continue
         if child_kind in ("Form", "Template"):
-            excluded.append(_excluded(
-                child_kind, "child",
-                "внешний ребёнок подключается отдельным этапом"))
             continue
         try:
             specs = child_cases.specs(
@@ -530,6 +543,106 @@ def eds_cases_for(model, kind: str, base: dict,
     return cases, excluded
 
 
+def external_child_cases(model, kind: str, base: dict,
+                         base_children: dict | None, *,
+                         rules: dict, limit: int | None,
+                         profiles: dict):
+    """Свойства внешних детей Form/Template в их собственных файлах."""
+    order = getattr(model, "child_object_order", lambda name: [])(kind)
+    cases, excluded = [], []
+
+    def files_for(child_kind: str, child_name: str, prop=None,
+                  value=None) -> dict:
+        data = child_nodes.child_data(
+            child_kind, child_name, kind, base["name"])
+        if prop is not None:
+            described = values.describe(value)
+            if child_kind == "Form" and prop == "FormType":
+                data["formType"] = described
+        text = generate.render_child(kind, child_kind, data)
+        if prop is not None:
+            text = values.write_in_properties(text, prop, value)
+        if child_kind == "Form":
+            form_type = data.get("formType", "Managed")
+            asset, body = body_files.form_asset(form_type, kind)
+            suffix = ".bin" if asset.endswith(".bin") else ".xml"
+            return {
+                "Forms/%s.xml" % child_name: text,
+                "Forms/%s/Ext/Form%s" % (child_name, suffix): body,
+            }
+        body = (paths.BODIES / "sheets"
+                / "Template_Spreadsheet.xml").read_bytes()
+        return {
+            "Templates/%s.xml" % child_name: text,
+            "Templates/%s/Ext/Template.xml" % child_name: body,
+        }
+
+    for child_kind in order:
+        if child_kind not in ("Form", "Template"):
+            continue
+        try:
+            template = generate.child_template(kind, child_kind)
+            template_text = template_set(paths.TEMPLATES).partials[template]
+        except generate.GenerateError as error:
+            excluded.append(_excluded(
+                "%s.properties" % child_kind, "child", str(error)))
+            continue
+        child_name = child_cases.child_name(child_kind)
+        base_files = files_for(child_kind, child_name)
+        profile_path = "b/%02d" % (len(profiles) + 1)
+        data = child_nodes.child_data(
+            child_kind, child_name, kind, base["name"])
+        profile_children = {key: list(value)
+                            for key, value in (base_children or {}).items()}
+        list_key = child_nodes.LISTS[child_kind]
+        profile_children[list_key] = [data]
+        local = []
+        for prop in values.testable(model, child_kind, rules):
+            if not child_cases._in_template(template_text, prop):
+                continue
+            if child_kind == "Template" and prop.name == "TemplateType":
+                excluded.append(_excluded(
+                    "Template.TemplateType", "child",
+                    "смена типа макета требует другого тела"))
+                continue
+            domain = variants._domain(
+                model, child_kind, child_name, prop, rules,
+                objects=[{"kind": kind, "name": base["name"]}])
+            if not domain:
+                continue
+            cap = limit if limit is not None else variants.limit_for(
+                child_kind, prop, rules)
+            for value in domain[:cap]:
+                described = values.describe(value)
+                try:
+                    files = files_for(child_kind, child_name, prop.name,
+                                      value)
+                except Exception as error:  # noqa: BLE001
+                    excluded.append(_excluded(
+                        "%s.%s" % (child_kind, prop.name), "child",
+                        str(error), described))
+                    continue
+                local.append({
+                    "key": "child:%s.%s=%s"
+                           % (child_kind, prop.name, described),
+                    "family": "child",
+                    "property": "%s.%s" % (child_kind, prop.name),
+                    "value": described,
+                    "mode": "",
+                    "baseline": profile_path,
+                    "overrides": [],
+                    "target_files": files,
+                    "expected_status": "stored",
+                })
+        if local:
+            profiles[profile_path] = {
+                "children": profile_children,
+                "target_files": base_files,
+            }
+            cases.extend(local)
+    return cases, excluded
+
+
 def presence_cases(model, kind: str, base: dict,
                    base_children: dict | None, *,
                    rules: dict, profiles: dict):
@@ -614,7 +727,8 @@ def presence_cases(model, kind: str, base: dict,
 def collect(model, kind: str, *, rules: dict | None = None,
             limit: int | None = None,
             all_values: bool = False, bodies: bool = False,
-            config_name: str = "Конфигурация") -> dict:
+            config_name: str = "Конфигурация",
+            include_standard: bool = False) -> dict:
     """Полный (до фильтров) каталог кандидатов одного вида."""
     rules = rules or variants.load_rules()
     if not generate.has_template(kind):
@@ -623,7 +737,8 @@ def collect(model, kind: str, *, rules: dict | None = None,
     base_children = variants._minimal_children(kind, base["name"], rules)
     cases, excluded = property_cases(
         model, kind, base["name"], rules=rules, limit=limit,
-        all_values=all_values, base_children=base_children or None)
+        all_values=all_values, base_children=base_children or None,
+        include_standard=include_standard)
     child_cases_list, child_excluded, profiles = child_property_cases(
         model, kind, base, base_children or None, rules=rules, limit=limit)
     cases.extend(child_cases_list)
@@ -648,6 +763,11 @@ def collect(model, kind: str, *, rules: dict | None = None,
         profiles=profiles)
     cases.extend(presence_list)
     excluded.extend(presence_excluded)
+    external_list, external_excluded = external_child_cases(
+        model, kind, base, base_children or None, rules=rules,
+        limit=limit, profiles=profiles)
+    cases.extend(external_list)
+    excluded.extend(external_excluded)
     if bodies:
         body_list, body_excluded = body_cases_for(
             model, kind, base, config_name=config_name)

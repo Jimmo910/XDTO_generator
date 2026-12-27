@@ -652,6 +652,7 @@ def variants(args) -> int:
         "limit": args.limit,
         "property_filter": args.property,
         "family_filter": getattr(args, "family", None),
+        "include_standard": getattr(args, "with_standard", False),
         "all_values": getattr(args, "all_values", False),
         "compatibility": getattr(args, "compatibility", None),
         "bodies": getattr(args, "bodies", False),

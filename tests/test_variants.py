@@ -483,13 +483,31 @@ class CatalogClassification(unittest.TestCase):
                 variant_catalog.variants, "specs", return_value=specs):
             cases, excluded = variant_catalog.property_cases(
                 None, "CommonModule", "Base", rules={})
+        self.assertEqual([item["key"] for item in cases],
+                         ["property:Global=true"])
+        reasons = {item["property"]: item["reason"] for item in excluded}
+        self.assertIn("совпадает", reasons["Global"])
+        self.assertIn("predefined", reasons["Predefined.name"])
+        self.assertIn("standard", reasons[
+            "StandardAttributes.Description.Length"])
+        with mock.patch.object(
+                variant_catalog.variants, "specs", return_value=specs):
+            cases, _ = variant_catalog.property_cases(
+                None, "CommonModule", "Base", rules={},
+                include_standard=True)
         self.assertEqual(
             [item["key"] for item in cases],
             ["property:Global=true",
              "standard:StandardAttributes.Description.Length=20"])
-        reasons = {item["property"]: item["reason"] for item in excluded}
-        self.assertIn("совпадает", reasons["Global"])
-        self.assertIn("predefined", reasons["Predefined.name"])
+
+    def test_standard_family_opt_in(self):
+        self.assertFalse(
+            variant_catalog.family_requested(None, "standard"))
+        self.assertFalse(
+            variant_catalog.family_requested("property,child", "standard"))
+        self.assertTrue(
+            variant_catalog.family_requested("property, standard",
+                                             "standard"))
 
     def test_property_filter_matches_prefix(self):
         cases = [
