@@ -122,6 +122,7 @@ def _plan_collision(kind: str, base: dict, collection: str) -> dict:
         "expected_compare": {"objects": 0, "changed": 0,
                              "added": 0, "deleted": 0, "order_only": 0},
         "compare_mapping": "ByObjectName",
+        "expected_side": "left",
         "merge_rule": "GetFromSecondConfiguration",
         "allow_deletion": False,
         "object_order": None,
@@ -301,6 +302,8 @@ def build(kind: str, case: str, dst, *, model=None,
             "allow_deletion": plan["allow_deletion"],
             "object_order": plan["object_order"],
             "objects": ["%s.%s" % (kind, plan["left_name"])],
+            **({"expected_side": plan["expected_side"]}
+               if "expected_side" in plan else {}),
         },
         "sides": _sides_digest(dst),
     }

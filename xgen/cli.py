@@ -392,9 +392,11 @@ def _cmd_verify(args) -> int:
 
             meta = json.loads((args.set / "pair.json").read_text(encoding="utf-8"))
             merge_opts = meta.get("expected_merge") or {}
+            expected_side = merge_opts.get("expected_side", "right")
             merge_res = pair_merge.verify_merge(
                 ibcmd_exe, designer_exe, args.set / "left", args.set / "right",
                 Path(work) / "merge",
+                expected_tree=args.set / expected_side,
                 objects=merge_opts.get("objects"),
                 rule=merge_opts.get("rule", "GetFromSecondConfiguration"),
                 relation=merge_opts.get("relation", "ConfigurationsNotRelated"),
