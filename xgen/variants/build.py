@@ -451,6 +451,20 @@ def _helper_specs(model, kind: str, base: dict,
     for spec in all_specs:
         if target_ref in json.dumps(spec, ensure_ascii=False):
             names.add(spec["name"])
+    rules = helper_cases.load_rules()
+    if kind in set(rules.get("writeModeKinds") or []):
+        without = set(rules.get("writeModeValuesWithoutRegistrar") or [])
+        for candidate in candidates:
+            target = {"kind": kind, "name": base["name"],
+                      "overrides": candidate.get("overrides") or []}
+            mode = helper_cases._mode(kind, target, rules)
+            if mode not in without:
+                doc_kind = rules.get("registerRecordsFor")
+                spec = next((item for item in all_specs
+                             if item["kind"] == doc_kind), None)
+                if spec is not None:
+                    names.add(spec["name"])
+                    break
     if not names:
         return []
     selected = set(names)
@@ -513,11 +527,37 @@ def _check_target_paths(final_dir: Path, collection: str, name: str,
                 % (limit, path))
 
 
+def _config_helper_specs(kind: str, base: dict, specs: list[dict],
+                         overrides: list[dict]) -> list[dict]:
+    """Учесть WriteMode цели в RegisterRecords helper-документа."""
+    rules = helper_cases.load_rules()
+    if kind not in set(rules.get("writeModeKinds") or []):
+        return specs
+    target = {"kind": kind, "name": base["name"], "overrides": overrides}
+    mode = helper_cases._mode(kind, target, rules)
+    without = set(rules.get("writeModeValuesWithoutRegistrar") or [])
+    reference = "%s.%s" % (kind, base["name"])
+    result = []
+    for spec in specs:
+        entry = dict(spec)
+        if spec.get("kind") == rules.get("registerRecordsFor"):
+            records = [item for item in (spec.get("registerRecords") or [])
+                       if item != reference]
+            if mode not in without:
+                records.append(reference)
+                records = helper_cases.sort_records(
+                    records, {(kind, base["name"]): base["uuid"]})
+            entry["registerRecords"] = records
+        result.append(entry)
+    return result
+
+
 def _build_config(directory: Path, model, kind: str, base: dict,
                   base_children: dict | None, specs: list[dict], *,
                   overrides: list[dict], target_files: dict[str, bytes],
                   version: str | None,
                   xml_version: str, compatibility: str | None) -> list[dict]:
+    specs = _config_helper_specs(kind, base, specs, overrides)
     objects = [(kind, base["name"])]
     objects += [(spec["kind"], spec["name"]) for spec in specs]
     uuids = {(kind, base["name"]): base["uuid"]}
@@ -767,6 +807,16 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
 
     collection = catalog["collection"]
     target_rel = "%s/%s.xml" % (collection, base["name"])
+    helper_prefixes = {
+        "%s/%s" % (generate.collection_of(spec["kind"]), spec["name"])
+        for spec in helper_specs
+    }
+
+    def _is_helper_file(relative: str) -> bool:
+        return any(relative == prefix + ".xml"
+                   or relative.startswith(prefix + "/")
+                   for prefix in helper_prefixes)
+
     tmp_cases = staging / "t"
     tmp_cases.mkdir()
     built, excluded = [], list(catalog["excluded"])
@@ -817,7 +867,8 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
             extra_files = [relative for relative in changed
                            if relative != target_rel]
             unexpected = [relative for relative in extra_files
-                          if not relative.startswith(target_prefix)]
+                          if not relative.startswith(target_prefix)
+                          and not _is_helper_file(relative)]
             if unexpected:
                 raise VariantsBuildError(
                     "неожиданная дельта файлов: %s"
@@ -836,19 +887,26 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
                 raise VariantsBuildError(
                     "не изменился XML объекта: %s" % target_rel)
             for relative in sorted(extra_files):
+                is_helper = (not relative.startswith(target_prefix)
+                             and _is_helper_file(relative))
                 if relative in baseline_files and relative in case_files:
-                    reason = "тело объекта изменено"
+                    reason = ("helper-объект изменён для варианта"
+                              if is_helper else "тело объекта изменено")
                     entry = {"file": relative, "xml_path": None,
                              "from": "modified", "to": "modified",
                              "reason": reason}
                 elif relative in case_files:
                     entry = {"file": relative, "xml_path": None,
                              "from": None, "to": "present",
-                             "reason": "тело объекта для варианта"}
+                             "reason": ("helper-объект для варианта"
+                                        if is_helper else
+                                        "тело объекта для варианта")}
                 else:
                     entry = {"file": relative, "xml_path": None,
                              "from": "present", "to": None,
-                             "reason": "тело объекта отсутствует у варианта"}
+                             "reason": ("helper-объект отсутствует у варианта"
+                                        if is_helper else
+                                        "тело объекта отсутствует у варианта")}
                 delta.append(entry)
             if not delta:
                 excluded.append({

@@ -257,6 +257,10 @@ def _check_export_delta(base_export: Path, case_export: Path,
         if item.get("from") == "present" and (not in_base or in_case):
             raise VariantsVerifyError(
                 "ожидалось удаление файла %s" % relative, status="error")
+        if item.get("from") == "modified" and item.get("to") == "modified" \
+                and (not in_base or not in_case):
+            raise VariantsVerifyError(
+                "ожидалось изменение файла %s" % relative, status="error")
     if set(changed) != expected_files:
         raise VariantsVerifyError(
             "набор изменённых файлов не совпал: получено [%s], ожидалось [%s]"
@@ -499,10 +503,18 @@ def verify(ibcmd_exe, designer_exe, set_dir, work, *,
                 file_only = bool(expected_delta) and all(
                     not item.get("xml_path") and not item.get("change")
                     for item in expected_delta)
-                if file_only:
+                target_xml = "%s/%s.xml" % (
+                    document.get("collection") or "",
+                    document["identity"]["name"])
+                companion_files = any(
+                    not item.get("xml_path") and not item.get("change")
+                    and item.get("file") != target_xml
+                    for item in expected_delta)
+                if file_only or companion_files:
                     # /CompareCfg не показывает изменения бинарных и
-                    # модульных тел (например, Interface.bin): сверяем
-                    # дельту платформенных выгрузок.
+                    # модульных тел (например, Interface.bin), а также
+                    # companion-файлы helper-объектов: сверяем дельту
+                    # платформенных выгрузок.
                     checked = _check_export_delta(
                         base_export, case_platform, document, case)
                     normalization = pair_verify.compare_platform(

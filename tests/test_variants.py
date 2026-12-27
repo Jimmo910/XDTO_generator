@@ -526,6 +526,29 @@ class ReportCheck(unittest.TestCase):
         self.assertEqual(checked["object"], "ОбщийМодуль.X")
 
 
+class RegisterRecords(unittest.TestCase):
+    def test_subordinate_information_register_gets_document_registrar(self):
+        kind = "InformationRegister"
+        base = identity.base_identity(kind)
+        specs = [{
+            "kind": "Document",
+            "name": "Документ_UpdateDBCfg",
+            "registerRecords": [],
+        }]
+        base_specs = variants_build._config_helper_specs(
+            kind, base, specs, [])
+        self.assertEqual(base_specs[0]["registerRecords"], [])
+        subordinate = variants_build._config_helper_specs(
+            kind, base, specs, [{
+                "property": "WriteMode",
+                "value": values.text("RecorderSubordinate"),
+            }])
+        self.assertEqual(
+            subordinate[0]["registerRecords"],
+            ["InformationRegister.%s" % base["name"]])
+        self.assertEqual(specs[0]["registerRecords"], [])
+
+
 class CacheValidation(unittest.TestCase):
     def case(self):
         return {
