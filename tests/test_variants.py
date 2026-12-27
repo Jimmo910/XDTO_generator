@@ -191,6 +191,56 @@ class BuildInvariants(unittest.TestCase):
             gen_commands._default_target(args, "variants"),
             Path("out/variants"))
 
+    def test_profile_baseline_and_child_delta_path(self):
+        from xgen import children as child_nodes
+
+        kind = "Catalog"
+        base = identity.base_identity(kind)
+        child = child_nodes.child_data("Attribute", "Атрибут1", kind,
+                                       base["name"])
+        catalog = {
+            "kind": kind,
+            "collection": "Catalogs",
+            "identity": {"name": base["name"], "uuid": base["uuid"],
+                         "marker": base["marker"]},
+            "base_children": None,
+            "baselines": {"b/01": {"children": {
+                "attributes": [child]}}},
+            "cases": [{
+                "key": "child:Attribute.PasswordMode=true",
+                "family": "child",
+                "property": "Attribute.PasswordMode",
+                "value": "true",
+                "mode": "",
+                "baseline": "b/01",
+                "overrides": [{
+                    "owner": [{"tag": "Attribute", "name": "Атрибут1"}],
+                    "property": "PasswordMode",
+                    "value": values.text("true"),
+                }],
+                "expected_status": "stored",
+            }],
+            "excluded": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = _build(Path(tmp) / "out", catalog)
+            root = Path(tmp) / "out" / kind
+            self.assertTrue((root / "b" / "01").is_dir())
+            self.assertIn("b/01", doc["profiles"])
+            case = doc["cases"][0]
+            self.assertEqual(case["baseline"], "b/01")
+            self.assertEqual(case["baseline_sha256"],
+                             doc["profiles"]["b/01"]["config_digest"]["tree_sha256"])
+            self.assertEqual(
+                case["expected_delta"][0]["xml_path"],
+                "Catalog/ChildObjects/Attribute/Атрибут1/Properties/PasswordMode")
+            self.assertIn("<PasswordMode>true</PasswordMode>",
+                          (root / case["dir"] / "Catalogs"
+                           / (base["name"] + ".xml")).read_text(
+                               encoding="utf-8-sig"))
+            checked = _build(Path(tmp) / "out", catalog, check=True)
+            self.assertTrue(checked["ok"])
+
 
 class ExportDeltaCheck(unittest.TestCase):
     XML = (
@@ -254,6 +304,84 @@ class ExportDeltaCheck(unittest.TestCase):
             with self.assertRaises(verify_variants.VariantsVerifyError):
                 verify_variants._check_export_delta(
                     base, case, self.document(), self.case(delta))
+
+    def test_export_delta_child_path(self):
+        from xgen.verify import variants as verify_variants
+
+        template = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            '<Catalog uuid="11111111-1111-1111-1111-111111111111">'
+            '<Properties><Name>X</Name></Properties><ChildObjects>'
+            '<Attribute uuid="22222222-2222-2222-2222-222222222222">'
+            '<Properties><Name>Атрибут1</Name>'
+            '<PasswordMode>%s</PasswordMode></Properties>'
+            '</Attribute></ChildObjects></Catalog></MetaDataObject>'
+        )
+        document = {
+            "collection": "Catalogs", "kind": "Catalog",
+            "identity": {"name": "X",
+                         "uuid": "11111111-1111-1111-1111-111111111111"},
+        }
+        delta = [{
+            "file": "Catalogs/X.xml",
+            "xml_path": ("Catalog/ChildObjects/Attribute/Атрибут1/"
+                         "Properties/PasswordMode"),
+            "from": "false", "to": "true",
+        }]
+        with tempfile.TemporaryDirectory() as tmp:
+            base, case = Path(tmp) / "base", Path(tmp) / "case"
+            for root, flag in ((base, "false"), (case, "true")):
+                path = root / "Catalogs" / "X.xml"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(template % flag, encoding="utf-8")
+            checked = verify_variants._check_export_delta(
+                base, case, document, {"expected_delta": delta})
+        self.assertEqual(checked["mode"], "ibcmd-export")
+
+
+class ReportCheck(unittest.TestCase):
+    def document(self, kind="Catalog"):
+        return {"kind": kind, "identity": {"name": "X"}}
+
+    def test_nested_child_object_properties_are_target_delta(self):
+        from xgen.verify import variants as verify_variants
+
+        report = {
+            "configuration": {"properties": []},
+            "objects": [
+                {"full_name": "Справочник.X", "name": "X",
+                 "state": "changed", "depth": 2, "properties": []},
+                {"full_name": "Справочник.X.Реквизит.Атрибут1",
+                 "name": "Атрибут1", "state": "changed", "depth": 3,
+                 "properties": [{"name": "Пароль", "state": "changed",
+                                 "depth": 4}]},
+            ],
+        }
+        checked = verify_variants._check_report(
+            self.document(),
+            {"expected_delta": [{"xml_path": "Catalog/ChildObjects/"
+                                             "Attribute/Атрибут1/Properties/"
+                                             "PasswordMode"}]},
+            report)
+        self.assertEqual(checked["properties"][0]["name"], "Пароль")
+
+    def test_body_only_report_without_properties_is_accepted(self):
+        from xgen.verify import variants as verify_variants
+
+        report = {
+            "configuration": {"properties": []},
+            "objects": [
+                {"full_name": "ОбщийМодуль.X", "name": "X",
+                 "state": "changed", "depth": 2, "properties": []},
+            ],
+        }
+        checked = verify_variants._check_report(
+            self.document("CommonModule"),
+            {"expected_delta": [{"file": "CommonModules/X/Ext/Module.bsl",
+                                 "xml_path": None}]},
+            report)
+        self.assertEqual(checked["object"], "ОбщийМодуль.X")
 
 
 class CatalogClassification(unittest.TestCase):

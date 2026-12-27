@@ -11,9 +11,14 @@ from __future__ import annotations
 import re
 
 from .. import children as child_nodes
-from .. import identity, values
+from .. import generate, identity, languages, values
 from ..errors import XgenError
+from ..render import det_uuid
+from . import bodies as body_cases
 from . import children as child_cases
+from . import eds as eds_cases
+from . import nested as nested_cases
+from . import recalculations as recalc_cases
 from . import variants
 
 _UUID = re.compile(
@@ -229,12 +234,306 @@ def child_property_cases(model, kind: str, base: dict,
     return cases, excluded, profiles
 
 
+def _with_child(base_children: dict | None, list_key: str,
+                data: dict) -> dict:
+    mapping = {key: list(value)
+               for key, value in (base_children or {}).items()}
+    entries = list(mapping.get(list_key) or [])
+    if not any(item.get("name") == data["name"] for item in entries):
+        entries.append(data)
+    mapping[list_key] = entries
+    return mapping
+
+
+def nested_property_cases(model, kind: str, base: dict,
+                          base_children: dict | None, *,
+                          rules: dict, limit: int | None = None,
+                          profiles: dict | None = None):
+    """Свойства реквизитов ТЧ и сервисных цепочек."""
+    profiles = profiles if profiles is not None else {}
+    cases, excluded = [], []
+    ts_specs = nested_cases.tabular_attribute_specs(
+        model, kind, rules, limit)
+    if ts_specs:
+        section = child_nodes.child_data(
+            "TabularSection", nested_cases.TS_NAME, kind, base["name"])
+        attribute = child_nodes.child_data(
+            "Attribute", nested_cases.ATTR_NAME, nested_cases.TS_NAME,
+            base["name"])
+        section["attributes"] = [attribute]
+        mapping = _with_child(
+            base_children, "tabularSections", section)
+        profile_path = "b/%02d" % (len(profiles) + 1)
+        local = []
+        for spec in ts_specs:
+            prop = spec.get("property")
+            if not prop:
+                continue
+            described = str((spec.get("synonym") or {}).get("value")
+                            or values.describe(spec.get("value")))
+            local.append({
+                "key": "nested:%s=%s" % (prop, described),
+                "family": "nested",
+                "property": prop,
+                "value": described,
+                "mode": "",
+                "baseline": profile_path,
+                "overrides": _overrides_from_parent(spec.get("overrides")),
+                "expected_status": "stored",
+            })
+        if local:
+            profiles[profile_path] = {"children": mapping}
+            cases.extend(local)
+
+    chains = (rules.get("nestedChains") or {}).get(kind) or []
+    chain_profiles = {}
+    for chain in chains:
+        parent_kind, child_kind = chain["parent"], chain["child"]
+        parent_name = parent_kind + "_1"
+        child_name = child_kind + "_1"
+        child = nested_cases._service_child(child_kind, child_name)
+        parent = nested_cases._service_parent(
+            parent_kind, parent_name, child_kind, child)
+        mapping = _with_child(
+            base_children, chain["key"], parent)
+        profile_path = "b/%02d" % (len(profiles) + len(chain_profiles) + 1)
+        chain_profiles[parent_kind] = (profile_path, mapping)
+    specs = nested_cases.nested_chain_specs(model, kind, rules, limit)
+    chain_cases = {}
+    for spec in specs:
+        prop = spec.get("property")
+        if not prop:
+            continue
+        overrides = _overrides_from_parent(spec.get("overrides"))
+        owner = next((item.get("owner") for item in overrides
+                      if item.get("owner")), [])
+        if not owner:
+            continue
+        parent_kind = owner[0].get("tag")
+        chain_info = chain_profiles.get(parent_kind)
+        if chain_info is None:
+            continue
+        profile_path, _ = chain_info
+        described = str((spec.get("synonym") or {}).get("value")
+                        or values.describe(spec.get("value")))
+        chain_cases.setdefault(profile_path, []).append({
+            "key": "nested:%s=%s" % (prop, described),
+            "family": "nested",
+            "property": prop,
+            "value": described,
+            "mode": "",
+            "baseline": profile_path,
+            "overrides": overrides,
+            "expected_status": "stored",
+        })
+    for parent_kind, (profile_path, mapping) in chain_profiles.items():
+        local = chain_cases.get(profile_path) or []
+        if not local:
+            continue
+        # Профиль мог быть уже добавлен секцией ТС с тем же номером.
+        while profile_path in profiles:
+            profile_path = "b/%02d" % (len(profiles) + 1)
+            for item in local:
+                item["baseline"] = profile_path
+        profiles[profile_path] = {"children": mapping}
+        cases.extend(local)
+    return cases, excluded
+
+
+def body_cases_for(model, kind: str, base: dict,
+                   *, config_name: str = "Конфигурация"):
+    """Внешние тела: каждое состояние — отдельная дельта к base."""
+    cases, excluded = [], []
+    if kind in ("CommonForm", "CommonTemplate"):
+        return cases, excluded
+    data = body_cases.rules()
+    equal_all = {tuple(pair) for pair in data.get("equal") or []}
+    not_equal = {
+        prop: {tuple(pair) for pair in pairs}
+        for prop, pairs in ((data.get("not_equal_bodies") or {})
+                            .get(kind) or {}).items()
+    }
+    for prop in body_cases.properties(model, kind):
+        equal = equal_all - not_equal.get(prop, set())
+        for state in body_cases.states_for(prop):
+            if state == "absent":
+                continue
+            described = state
+            if ("absent", state) in equal:
+                excluded.append(_excluded(
+                    "Body.%s" % prop, "body",
+                    "платформа нормализует пустое тело в отсутствие",
+                    described))
+                continue
+            try:
+                files = body_cases.content(
+                    model, kind, base["name"], prop, state,
+                    config_name=config_name)
+            except (body_cases.BodyCaseError, XgenError) as error:
+                excluded.append(_excluded(
+                    "Body.%s" % prop, "body", str(error), described))
+                continue
+            if files is None:
+                continue
+            overrides = []
+            if prop == "Form" and state in ("ordinary", "managed"):
+                overrides.append({
+                    "property": "FormType",
+                    "value": values.text(
+                        "Ordinary" if state == "ordinary" else "Managed"),
+                })
+            cases.append({
+                "key": "body:%s=%s" % (prop, described),
+                "family": "body",
+                "property": "Body.%s" % prop,
+                "value": described,
+                "mode": "",
+                "baseline": "base",
+                "overrides": overrides,
+                "target_files": files,
+                "expected_status": "stored",
+            })
+    return cases, excluded
+
+
+def recalculation_cases(model, kind: str, base: dict,
+                        base_children: dict | None, *,
+                        rules: dict, limit: int | None,
+                        profiles: dict) -> tuple[list[dict], list[dict]]:
+    """Свойства перерасчёта и его измерения (`CalculationRegister`)."""
+    if kind != "CalculationRegister":
+        return [], []
+    specs = recalc_cases.specs(model, kind, rules, limit)
+    if len(specs) < 2:
+        return [], []
+    _, base_recalc = recalc_cases.render_case(
+        base["name"], None, None, rules,
+        uuid=base["uuid"], marker=base["marker"])
+    mapping = {key: list(value)
+               for key, value in (base_children or {}).items()}
+    mapping["recalculations"] = [{"name": recalc_cases.RECALC_NAME}]
+    profile_path = "b/%02d" % (len(profiles) + 1)
+    cases = []
+    for spec in specs[1:]:
+        prop = spec.get("property")
+        if not prop:
+            continue
+        described = str((spec.get("synonym") or {}).get("value")
+                        or values.describe(spec.get("value")))
+        dimension = prop.startswith("Recalculation.Dimension.")
+        child_prop = prop.rsplit(".", 1)[-1]
+        raw = spec.get("value")
+        if dimension:
+            _, recalc_text = recalc_cases.render_case(
+                base["name"], child_prop, raw, rules,
+                uuid=base["uuid"], marker=base["marker"])
+        else:
+            _, recalc_text = recalc_cases.render_case(
+                base["name"], None, raw, rules,
+                uuid=base["uuid"], marker=base["marker"],
+                recalc_prop=child_prop)
+        cases.append({
+            "key": "nested:%s=%s" % (prop, described),
+            "family": "nested",
+            "property": prop,
+            "value": described,
+            "mode": "",
+            "baseline": profile_path,
+            "overrides": [],
+            "target_files": {recalc_cases.RECALC_PATH: recalc_text},
+            "expected_status": "stored",
+        })
+    if cases:
+        profiles[profile_path] = {
+            "children": mapping,
+            "target_files": {recalc_cases.RECALC_PATH: base_recalc},
+        }
+    return cases, []
+
+
+def eds_cases_for(model, kind: str, base: dict,
+                  base_children: dict | None, *, rules: dict,
+                  limit: int | None, profiles: dict):
+    """Свойства таблиц/кубов/полей/форм ExternalDataSource."""
+    if kind != "ExternalDataSource":
+        return [], []
+    specs = eds_cases.specs(model, rules, limit)
+    if not specs:
+        return [], []
+    function = {
+        "uuid": det_uuid("Function", base["name"], eds_cases.FUNCTION),
+        "name": eds_cases.FUNCTION,
+        "synonym": languages.items(eds_cases.FUNCTION),
+        "type": values.fragment("string_type"),
+    }
+    mapping = {key: list(value)
+               for key, value in (base_children or {}).items()}
+    mapping.update({
+        "tables": [{"name": eds_cases.TABLE}],
+        "cubes": [{"name": eds_cases.CUBE}],
+        "functions": [function],
+    })
+    base_files = {
+        "Tables/%s.xml" % eds_cases.TABLE: generate.render_child(
+            "ExternalDataSource", "Table",
+            eds_cases._table_data(base["name"])),
+        "Cubes/%s.xml" % eds_cases.CUBE: generate.render_child(
+            "ExternalDataSource", "Cube",
+            eds_cases._cube_data(base["name"])),
+        "Cubes/%s/DimensionTables/%s.xml"
+        % (eds_cases.CUBE, eds_cases.DIMTABLE): generate.render_child(
+            "ExternalDataSource", "DimensionTable",
+            eds_cases._dimtable_data(base["name"])),
+    }
+    profile_path = "b/%02d" % (len(profiles) + 1)
+    cases, excluded = [], []
+    for spec in specs:
+        prop = spec.get("property")
+        if not prop:
+            continue
+        described = str((spec.get("synonym") or {}).get("value")
+                        or values.describe(spec.get("value")))
+        target = spec.get("eds_target")
+        overrides = []
+        if target == "Function":
+            overrides.append({
+                "owner": [{"tag": "Function",
+                           "name": eds_cases.FUNCTION}],
+                "property": spec["eds_property"],
+                "value": spec["value"],
+            })
+            files = dict(base_files)
+        else:
+            try:
+                _, files = eds_cases.render(base["name"], spec)
+            except Exception as error:  # noqa: BLE001 - кейс отвергнется
+                excluded.append(_excluded(
+                    prop, "nested", str(error), described))
+                continue
+        cases.append({
+            "key": "nested:%s=%s" % (prop, described),
+            "family": "nested",
+            "property": prop,
+            "value": described,
+            "mode": "",
+            "baseline": profile_path,
+            "overrides": overrides,
+            "target_files": files,
+            "expected_status": "stored",
+        })
+    if cases:
+        profiles[profile_path] = {
+            "children": mapping,
+            "target_files": base_files,
+        }
+    return cases, excluded
+
+
 def collect(model, kind: str, *, rules: dict | None = None,
             limit: int | None = None,
-            all_values: bool = False) -> dict:
+            all_values: bool = False, bodies: bool = False,
+            config_name: str = "Конфигурация") -> dict:
     """Полный (до фильтров) каталог кандидатов одного вида."""
-    from .. import generate
-
     rules = rules or variants.load_rules()
     if not generate.has_template(kind):
         raise VariantCatalogError("нет шаблона вида: %s" % kind)
@@ -247,6 +546,26 @@ def collect(model, kind: str, *, rules: dict | None = None,
         model, kind, base, base_children or None, rules=rules, limit=limit)
     cases.extend(child_cases_list)
     excluded.extend(child_excluded)
+    nested_list, nested_excluded = nested_property_cases(
+        model, kind, base, base_children or None, rules=rules,
+        limit=limit, profiles=profiles)
+    cases.extend(nested_list)
+    excluded.extend(nested_excluded)
+    recalc_list, recalc_excluded = recalculation_cases(
+        model, kind, base, base_children or None, rules=rules,
+        limit=limit, profiles=profiles)
+    cases.extend(recalc_list)
+    excluded.extend(recalc_excluded)
+    eds_list, eds_excluded = eds_cases_for(
+        model, kind, base, base_children or None, rules=rules,
+        limit=limit, profiles=profiles)
+    cases.extend(eds_list)
+    excluded.extend(eds_excluded)
+    if bodies:
+        body_list, body_excluded = body_cases_for(
+            model, kind, base, config_name=config_name)
+        cases.extend(body_list)
+        excluded.extend(body_excluded)
     return {
         "kind": kind,
         "collection": generate.collection_of(kind),

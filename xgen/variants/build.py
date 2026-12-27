@@ -228,14 +228,20 @@ def _override_path(kind: str, override: dict) -> str:
     if not owner:
         return "%s/Properties/%s" % (kind, override["property"])
     parts = ["ChildObjects" if owner[0].get("tag") else "Properties"]
+    previous_tag = False
     for step in owner:
         if step.get("standardTabularSection"):
             parts.extend(["StandardTabularSections",
                           step.get("name") or ""])
+            previous_tag = False
         elif step.get("standard"):
             parts.extend(["StandardAttributes", step.get("name") or ""])
+            previous_tag = False
         elif step.get("tag"):
+            if previous_tag:
+                parts.append("ChildObjects")
             parts.extend([step["tag"], step.get("name") or ""])
+            previous_tag = True
         else:
             raise VariantsBuildError("неизвестный владелец правки: %s"
                                      % step)
@@ -361,18 +367,31 @@ def _helper_specs(model, kind: str, base: dict,
     for path, info in (profiles or {}).items():
         baseline_children[path] = info.get("children")
     texts = []
-    for children in baseline_children.values():
+    for path, children in baseline_children.items():
         texts.append(_target_text(
             model, kind, base, children, [], xml_version))
+        for payload in ((profiles or {}).get(path, {}).get("target_files")
+                        or {}).values():
+            if isinstance(payload, bytes):
+                texts.append(payload.decode("utf-8-sig", errors="ignore"))
+            else:
+                texts.append(str(payload))
     for candidate in candidates:
-        children = baseline_children.get(
-            candidate.get("baseline", "base"), base_children)
+        children = (candidate.get("children")
+                    if candidate.get("children") is not None
+                    else baseline_children.get(
+                        candidate.get("baseline", "base"), base_children))
         try:
             texts.append(_target_text(
                 model, kind, base, children,
                 candidate.get("overrides") or [], xml_version))
         except Exception:  # noqa: BLE001 - кейс отвергнется при сборке
             continue
+        for payload in (candidate.get("target_files") or {}).values():
+            if isinstance(payload, bytes):
+                texts.append(payload.decode("utf-8-sig", errors="ignore"))
+            else:
+                texts.append(str(payload))
     names: set[str] = set()
     for text in texts:
         names |= helper_cases.referenced_names([text])
@@ -580,6 +599,7 @@ def build(model, kind: str, dst, *, version: str | None = None,
           property_filter: str | None = None,
           family_filter: str | None = None,
           all_values: bool = False, compatibility: str | None = None,
+          bodies: bool = False, config_name: str = "Конфигурация",
           check: bool = False) -> dict:
     """Собрать набор вариантов вида в `<dst>/<Kind>/`."""
     root = Path(dst) / kind
@@ -593,7 +613,8 @@ def build(model, kind: str, dst, *, version: str | None = None,
                 xml_version=xml_version, limit=limit,
                 property_filter=property_filter,
                 family_filter=family_filter, all_values=all_values,
-                compatibility=compatibility, check=check,
+                compatibility=compatibility, bodies=bodies,
+                config_name=config_name, check=check,
                 previous_root=root)
         if check:
             return document
@@ -607,10 +628,11 @@ def build(model, kind: str, dst, *, version: str | None = None,
 def _build(staging: Path, model, kind: str, *, version: str | None,
            xml_version: str, limit: int | None,
            property_filter: str | None, family_filter: str | None,
-           all_values: bool, compatibility: str | None, check: bool,
-           previous_root: Path) -> dict:
+           all_values: bool, compatibility: str | None, bodies: bool,
+           config_name: str, check: bool, previous_root: Path) -> dict:
     catalog = variant_catalog.collect(
-        model, kind, limit=limit, all_values=all_values)
+        model, kind, limit=limit, all_values=all_values, bodies=bodies,
+        config_name=config_name)
     base = catalog["identity"]
     base_children = catalog["base_children"]
     profiles = catalog.get("baselines") or {}
@@ -621,10 +643,14 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
     for path in ["base", *sorted(profiles)]:
         children = (base_children if path == "base"
                     else profiles[path]["children"])
+        baseline_target_files = dict(_target_body_files(kind, []))
+        if path != "base":
+            baseline_target_files.update(
+                profiles[path].get("target_files") or {})
         directory = staging / path
         failures = _build_config(
             directory, model, kind, base, children, helper_specs,
-            overrides=[], target_files=_target_body_files(kind, []),
+            overrides=[], target_files=baseline_target_files,
             version=version, xml_version=xml_version,
             compatibility=compatibility)
         if failures:
@@ -659,10 +685,16 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
                     "неизвестный baseline: %s" % baseline_path)
             baseline = baseline_info[baseline_path]
             baseline_files = baseline["files"]
+            target_files = dict(
+                _target_body_files(kind, candidate["overrides"]))
+            target_files.update(candidate.get("target_files") or {})
+            case_children = (candidate.get("children")
+                             if candidate.get("children") is not None
+                             else baseline["children"])
             case_failures = _build_config(
-                case_dir, model, kind, base, baseline["children"],
+                case_dir, model, kind, base, case_children,
                 helper_specs, overrides=candidate["overrides"],
-                target_files=_target_body_files(kind, candidate["overrides"]),
+                target_files=target_files,
                 version=version, xml_version=xml_version,
                 compatibility=compatibility)
             if case_failures:
@@ -684,9 +716,6 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
                 shutil.rmtree(case_dir, ignore_errors=True)
                 continue
             target_prefix = "%s/%s/" % (collection, base["name"])
-            if target_rel not in changed:
-                raise VariantsBuildError(
-                    "не изменился XML объекта: %s" % target_rel)
             extra_files = [relative for relative in changed
                            if relative != target_rel]
             unexpected = [relative for relative in extra_files
@@ -695,12 +724,18 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
                 raise VariantsBuildError(
                     "неожиданная дельта файлов: %s"
                     % ", ".join(unexpected[:3]))
-            root_declared = [item["property"] for item in declared
-                             if not item.get("owner")]
-            delta = _object_delta(
-                baseline_files[target_rel], case_files[target_rel], kind,
-                declared, target_rel,
-                derived=_derived_xml(kind, root_declared))
+            if target_rel in changed:
+                root_declared = [item["property"] for item in declared
+                                 if not item.get("owner")]
+                delta = _object_delta(
+                    baseline_files[target_rel], case_files[target_rel], kind,
+                    declared, target_rel,
+                    derived=_derived_xml(kind, root_declared))
+            elif extra_files:
+                delta = []
+            else:
+                raise VariantsBuildError(
+                    "не изменился XML объекта: %s" % target_rel)
             for relative in sorted(extra_files):
                 if relative in baseline_files and relative in case_files:
                     reason = "тело объекта изменено"
@@ -716,7 +751,7 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
                              "from": "present", "to": None,
                              "reason": "тело объекта отсутствует у варианта"}
                 delta.append(entry)
-            if not delta or not any(item.get("xml_path") for item in delta):
+            if not delta:
                 excluded.append({
                     "key": candidate["key"], "family": candidate["family"],
                     "property": candidate["property"],
@@ -761,6 +796,12 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
         case["work_dir"].rename(target)
         case.pop("work_dir", None)
     shutil.rmtree(tmp_cases, ignore_errors=True)
+    used_baselines = {"base"}
+    used_baselines.update(case.get("baseline") or "base"
+                          for case in selected)
+    for path in profiles:
+        if path not in used_baselines:
+            shutil.rmtree(staging / path, ignore_errors=True)
 
     if check:
         existing = _read_json(previous_root / "variants.json")
@@ -786,7 +827,7 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
                 "input_sha256": info["input"],
             }
             for path, info in sorted(baseline_info.items())
-            if path != "base"
+            if path != "base" and path in used_baselines
         },
         "cases": exposed,
         "excluded": sorted(excluded, key=lambda item: item.get("key", "")),

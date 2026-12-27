@@ -77,27 +77,54 @@ def _check_report(document: dict, case: dict, report: dict) -> dict:
         raise VariantsVerifyError(
             "вид изменённого объекта %s, ожидался %s"
             % (observed_kind, kind), status="error")
-    properties = changed[0].get("properties") or []
-    leaves = pair_verify.report_leaves(properties)
-    if not leaves:
+    target_full = changed[0].get("full_name") or target_name
+    nested = [
+        item for item in all_objects
+        if item is not changed[0] and item.get("state") == "changed"
+        and (item.get("full_name") or "").startswith(target_full + ".")
+    ]
+    stray = [
+        item for item in all_objects
+        if item is not changed[0] and item not in nested
+        and int(item.get("depth", 2)) > 2
+        and item.get("state") == "changed"
+    ]
+    if stray:
         raise VariantsVerifyError(
-            "в отчёте нет изменённых свойств", status="error")
+            "лишние изменённые объекты в отчёте: %s"
+            % ", ".join(item.get("full_name") or str(item.get("name"))
+                        for item in stray[:3]), status="error")
+    properties = []
+    leaves = []
+    top_count = 0
+    for record in [changed[0], *nested]:
+        record_props = record.get("properties") or []
+        if not record_props:
+            continue
+        properties.extend(record_props)
+        record_leaves = pair_verify.report_leaves(record_props)
+        leaves.extend(record_leaves)
+        min_depth = min(item.get("depth", 3)
+                        for item in record_props)
+        top_count += sum(
+            1 for item in record_props
+            if item.get("depth", 3) == min_depth)
     expected = sum(1 for item in case.get("expected_delta") or []
                    if item.get("xml_path"))
     if expected:
-        min_depth = min(item.get("depth", 3) for item in properties)
-        top_level = [item for item in properties
-                     if item.get("depth", 3) == min_depth]
-        if expected == 1 and len(top_level) != 1:
+        if not leaves:
             raise VariantsVerifyError(
-                "в отчёте свойств %d, ожидалось 1" % len(top_level),
+                "в отчёте нет изменённых свойств", status="error")
+        if expected == 1 and top_count != 1:
+            raise VariantsVerifyError(
+                "в отчёте свойств %d, ожидалось 1" % top_count,
                 status="error")
-        if len(top_level) > expected:
+        if top_count > expected:
             raise VariantsVerifyError(
                 "в отчёте свойств %d, ожидалось не больше %d"
-                % (len(top_level), expected), status="error")
+                % (top_count, expected), status="error")
     return {
-        "object": changed[0].get("full_name"),
+        "object": target_full,
         "kind": changed[0].get("kind"),
         "properties": leaves,
     }
@@ -184,7 +211,9 @@ def _check_export_delta(base_export: Path, case_export: Path,
         rel for rel in set(base_files) | set(case_files)
         if base_files.get(rel) != case_files.get(rel))
     expected_delta = case.get("expected_delta") or []
-    expected_files = {target_rel}
+    property_items = [item for item in expected_delta
+                      if item.get("xml_path")]
+    expected_files = {target_rel} if property_items else set()
     for item in expected_delta:
         if item.get("xml_path"):
             continue
@@ -216,8 +245,6 @@ def _check_export_delta(base_export: Path, case_export: Path,
     if base_obj is None or case_obj is None:
         raise VariantsVerifyError("в выгрузке нет объекта %s" % kind,
                                   status="error")
-    property_items = [item for item in expected_delta
-                      if item.get("xml_path")]
     base_copy = copy.deepcopy(base_root)
     case_copy = copy.deepcopy(case_root)
     base_obj_copy = _find_child(base_copy, kind)

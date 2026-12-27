@@ -654,6 +654,8 @@ def variants(args) -> int:
         "family_filter": getattr(args, "family", None),
         "all_values": getattr(args, "all_values", False),
         "compatibility": getattr(args, "compatibility", None),
+        "bodies": getattr(args, "bodies", False),
+        "config_name": getattr(args, "config_name", "Конфигурация"),
     }
     try:
         if getattr(args, "check", False):
