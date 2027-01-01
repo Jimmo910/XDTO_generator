@@ -210,6 +210,31 @@ class Sample(unittest.TestCase):
         with self.assertRaises(sample_refusals.NativeError):
             sample_refusals.try_one(native, self.root, None, None, row)
 
+    def test_compatibility_refusals_do_not_share_a_database(self):
+        profile = sample.profile_for("8.5.4.2145")
+        rows = profile["variant_refusals"][:2]
+        for i, row in enumerate(rows):
+            tag = row["property"]
+            self.write(f"refused/{i}/src/Configuration.xml",
+                       f"<MetaDataObject><Configuration><Properties><{tag}>Version8_1</{tag}>"
+                       "</Properties></Configuration></MetaDataObject>")
+        seen = set()
+
+        def attempt(folder, db, data, action, *args):
+            if action == "create":
+                self.assertNotIn(db, seen)
+                seen.add(db)
+            elif action == "export":
+                self.assertIn(db, seen)
+                log = self.write(folder / "export-db.log", "[ERROR] " + rows[int(folder.name)]["message"])
+                raise sample_refusals.NativeError(action, 1, log)
+
+        with versioning.use_sample(profile):
+            sample_refusals.check(attempt, self.root, None, rows)
+            self.assertEqual(len(seen), 2)
+            with self.assertRaisesRegex(RuntimeError, "Нет исходного значения"):
+                sample_refusals.check(attempt, self.root, None, [dict(rows[0], value="DontUse")])
+
     def test_unknown_build_never_runs_platform(self):
         with patch("sys.argv", ["sample.py", str(self.root), "--data", "data",
                                "--version", "8.5.1.1622"]), patch("sample.build") as build, \
