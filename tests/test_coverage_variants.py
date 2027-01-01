@@ -109,6 +109,27 @@ class Variants(unittest.TestCase):
         self.assertEqual(rows["InputField", "Visible", "false"]["verdict"], "lost")
         self.assertEqual(rows["InputField", "Visible", ""]["verdict"], "lost")
 
+    def test_written_value_still_reports_missing_element(self):
+        from xgen import coverage_variants
+
+        self.only_root("Mode", "Mode")
+        pairs = [(self.root / "src", self.root / "export")]
+        for name, value in (("a", "One"), ("b", "Two"), ("gone", "One")):
+            for side in pairs[0]:
+                side.mkdir(exist_ok=True)
+                if name != "gone" or side.name == "src":
+                    (side / (name + ".xml")).write_text(f"<Form><Mode>{value}</Mode></Form>")
+        counts, failed = coverage_variants.report(self.model, pairs, self.dst, complete=True)
+        self.assertEqual(counts, {"written": 3})
+        self.assertTrue(failed)
+        with (self.dst / "variants.csv").open(encoding="utf-8-sig") as stream:
+            rows = {r["value"]: r for r in csv.DictReader(stream, delimiter=";")}
+        for value in ("", "One"):
+            self.assertEqual(rows[value]["element_missing_count"], "1")
+            self.assertIn("gone.xml Form", rows[value]["first_difference"])
+        self.assertEqual(rows["Two"]["element_missing_count"], "0")
+        self.assertIn("в других местах — 2.", (self.dst / "summary.md").read_text(encoding="utf-8"))
+
     def test_configuration_does_not_load_external_files(self):
         kinds = ("ExternalReport", "ExternalDataProcessor")
         self.model.kinds["MetaDataObject"] = [prop(k, k) for k in kinds]

@@ -170,13 +170,14 @@ class _Row(NamedTuple):
     known_changes: int
     undeclared_count: int
     first_difference: str
+    element_missing_count: int
 
     def fails(self):
         if self.changed_count > self.known_changes:
             return True
         return self.verdict != "refused" and (
             self.verdict in ("lost", "empty only", "not in the source", UNDECLARED, *EXTRA_VERDICTS)
-            or self.lost_count > 0 or self.undeclared_count > 0)
+            or self.lost_count > 0 or self.element_missing_count > 0 or self.undeclared_count > 0)
 
 
 def _resolve(variants, evidence, refused, declared):
@@ -203,7 +204,7 @@ def _resolve(variants, evidence, refused, declared):
                 counts[target][status] += count
                 if known:
                     counts[target]["known"] += count
-                if status in ("lost", "changed", UNDECLARED):
+                if status in ("lost", "element missing", "changed", UNDECLARED):
                     example = (status == UNDECLARED, known, place, identity, reason)
                     differences[target] = min(example, differences.get(target, example))
     for key in sorted(variants):
@@ -219,13 +220,13 @@ def _resolve(variants, evidence, refused, declared):
         group = counts[key]
         example = " ".join(differences[key][2:]) if key in differences else ""
         yield key, _Row(verdict, place, reason, matches, group["lost"], group["changed"],
-                        group["known"], group[UNDECLARED], example)
+                        group["known"], group[UNDECLARED], example, group["element missing"])
 
 
 def _markdown(rows, excluded, version):
     verdicts = VERDICTS + tuple(v for v in EXTRA_VERDICTS if any(r.verdict == v for r in rows.values()))
     empty = sum(row.proven == "empty" for row in rows.values())
-    mixed = sum(row.verdict == "written" and (row.lost_count + row.changed_count > 0)
+    mixed = sum(row.verdict == "written" and (row.lost_count + row.element_missing_count + row.changed_count > 0)
                 for row in rows.values())
     lines = ["# Варианты XDTO " + version, "", "Всего вариантов — %d." % len(rows),
              "Пар, у которых совпало только пустое значение, — %d." % empty,
@@ -293,8 +294,10 @@ def report(model, pairs, dst: Path, refusals=None, *, complete=False, timed_out=
     dst.mkdir(parents=True, exist_ok=True)
     with (dst / "variants.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
-        writer.writerow((*FIELDS, *_Row._fields[:4], "platform_version", *_Row._fields[4:]))
-        writer.writerows((*key, *row[:4], version, *row[4:]) for key, row in rows.items())
+        # Отдельный счётчик пропавших элементов есть только у полного образца.
+        end = None if complete else _Row._fields.index("element_missing_count")
+        writer.writerow((*FIELDS, *_Row._fields[:4], "platform_version", *_Row._fields[4:end]))
+        writer.writerows((*key, *row[:4], version, *row[4:end]) for key, row in rows.items())
     (dst / "summary.md").write_text(_markdown(rows, excluded, version), encoding="utf-8")
     counts = Counter(row.verdict for row in rows.values())
     return counts, any(row.fails() for row in rows.values())
