@@ -785,7 +785,13 @@ def pair_structural(args) -> int:
 
 def validate(args) -> str | None:
     """Обязательные аргументы по подкоманде."""
-    if args.what in ("config", "minimal-unchecked", "extension",
+    if getattr(args, "include_default", False):
+        if args.what in ("matrix", "combine"):
+            if args.no_forms or (args.what == "matrix" and args.kind == "Configuration"):
+                return "--include-default требует генерации форм в матрице"
+        elif args.what not in ("variants", "form-fields", "form-elements"):
+            return "gen %s не поддерживает --include-default" % args.what
+    if args.what in ("combine", "config", "minimal-unchecked", "extension",
                       "external"):
         return None
     if args.what in ("matrix", "pair", "pairs"):
@@ -1035,13 +1041,12 @@ def _run(args) -> int:
     if getattr(args, "platform_cases", False) and args.what != "matrix":
         print("--platform-cases доступен только для gen matrix", file=sys.stderr)
         return 2
-    if args.what == "combine":
-        return combine_mode(args)
     error = validate(args)
     if error:
         print(error, file=sys.stderr)
         return 2
     handlers = {
+        "combine": combine_mode,
         "matrix": matrix,
         "minimal-unchecked": minimal_unchecked,
         "extension": extension,

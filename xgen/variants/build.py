@@ -777,7 +777,8 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
     for path in ["base", *sorted(profiles)]:
         children = (base_children if path == "base"
                     else profiles[path]["children"])
-        baseline_target_files = dict(_target_body_files(kind, []))
+        overrides = profiles.get(path, {}).get("overrides", [])
+        baseline_target_files = dict(_target_body_files(kind, overrides))
         if path != "base":
             baseline_target_files.update(
                 profiles[path].get("target_files") or {})
@@ -787,7 +788,7 @@ def _build(staging: Path, model, kind: str, *, version: str | None,
             baseline_target_files)
         failures = _build_config(
             directory, model, kind, base, children, helper_specs,
-            overrides=[], target_files=baseline_target_files,
+            overrides=overrides, target_files=baseline_target_files,
             version=version, xml_version=xml_version,
             compatibility=compatibility)
         if failures:

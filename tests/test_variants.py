@@ -70,6 +70,35 @@ def _build(dst, catalog, **kwargs):
 
 
 class BuildInvariants(unittest.TestCase):
+    def test_default_with_companions(self):
+        from xgen.model.xdto import Property
+        from xgen.verify import variants as verify_variants
+
+        class Model(FakeModel):
+            def properties(self, kind):
+                if kind == target:
+                    return [Property(prop, type_name, "d4p1", False, False, None, 1)]
+                return []
+
+            def enum_values(self, name):
+                return ["DontUse", "Separate"] if name == "DataSeparation" else []
+
+        for target, prop, type_name, value in (
+                ("ExchangePlan", "IncludeConfigurationExtensions", "boolean", "false"),
+                ("CommonAttribute", "DataSeparation", "DataSeparation", "DontUse")):
+            with self.subTest(kind=target), tempfile.TemporaryDirectory() as tmp:
+                doc = variants_build.build(Model(), target, tmp, include_default=True)
+                case = next(c for c in doc["cases"]
+                            if c["property"] == prop and c["value"] == value)
+                root = Path(tmp) / target
+                self.assertEqual(case["expected_delta"], [])
+                self.assertEqual(case["expected_status"], "same_as_default")
+                verify_variants._check_export_delta(
+                    root / case["baseline"], root / case["dir"], doc, case)
+                with self.assertRaises(verify_variants.VariantsVerifyError):
+                    verify_variants._check_export_delta(
+                        root / "base", root / case["dir"], doc, case)
+
     def test_explicit_default_requires_equal_exports(self):
         from xgen.model.xdto import Property
         from xgen.verify import variants as verify_variants
