@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -153,7 +154,49 @@ def _identity(node, name):
     raise XgenError("У %s нет имени или UUID" % _local(node.tag))
 
 
-def _metadata(node, ns, parent=()):
+def _attributes(node, props):
+    for name, value in node.attrib.items():
+        item = ET.Element(name)
+        item.text = value
+        props[name].append(item)
+
+
+def _standard(node, parent):
+    """У стандартных частей собственные типы XDTO и пространство имён."""
+    for child in node:
+        tag = _local(child.tag)
+        if tag not in ("StandardAttribute", "StandardTabularSection"):
+            continue
+        key = parent + ((tag, _identity(child, child.get("name"))),)
+        props = defaultdict(list)
+        _attributes(child, props)
+        for prop in child:
+            name = _local(prop.tag)
+            props[name].append(prop)
+            if name == "StandardAttributes":
+                yield from _standard(prop, key)
+        yield ("md", tag + "Description", key), props, ()
+
+
+def _external(folder, names, props):
+    """Сопоставить одноимённые внешние файлы по пути и SHA-256."""
+    from .coverage_set import _expected_groups
+
+    if not names or not (folder / "Ext").is_dir():
+        return
+    for name in names:
+        for group in _expected_groups(name):
+            files = [folder / path for path in group]
+            if not all(p.is_file() for p in files):
+                continue
+            for path in files:
+                item = ET.Element(name, path=path.relative_to(folder).as_posix())
+                item.text = hashlib.sha256(path.read_bytes()).hexdigest()
+                props[name].append(item)
+            break
+
+
+def _metadata(node, ns, parent=(), bodies=None, folder=None):
     props = node.find(ns + "Properties")
     kind = _local(node.tag)
     if props is None or node.tag != ns + kind:
@@ -164,12 +207,27 @@ def _metadata(node, ns, parent=()):
     for prop in props:
         if prop.tag == ns + _local(prop.tag):
             values[_local(prop.tag)].append(prop)
+    if bodies is not None:
+        base = defaultdict(list)
+        _attributes(node, base)
+        info = node.find(ns + "InternalInfo")
+        if info is not None:
+            base["InternalInfo"].append(info)
+        yield ("md", "MDObjectBase", key), base, ()
+        if not parent:
+            yield ("md", "MetaDataObject", key), {kind: [node]}, ()
+        for group in ("StandardAttributes", "StandardTabularSections"):
+            for container in values.get(group, ()):
+                yield from _standard(container, key)
+        if parent and bodies.get(kind):
+            folder = folder / (kind + "s") / props.findtext(ns + "Name")
+        _external(folder, bodies.get(kind), values)
     yield ("md", kind, key), values, ()
     for child in node.findall(ns + "ChildObjects/*"):
-        yield from _metadata(child, ns, key)
+        yield from _metadata(child, ns, key, bodies, folder)
 
 
-def _form(node, ns, kinds, parent=()):
+def _form(node, ns, kinds, parent=(), complete=False):
     tag = _local(node.tag)
     # Числовой id при выгрузке может измениться. Имена уникальны в форме.
     if tag == "Form" and not (node.get("name") or node.get("uuid")):
@@ -184,22 +242,26 @@ def _form(node, ns, kinds, parent=()):
         identity = _identity(node, node.get("name"))
     owner = parent + ((tag, identity),)
     props = defaultdict(list)
+    if complete:
+        _attributes(node, props)
     for child in node:
         name = _local(child.tag)
         if child.tag != ns + name:
             continue
+        if complete:
+            props[name].append(child)
         if name == "ChildItems":
             for item in child:
                 if item.tag == ns + _local(item.tag):
-                    yield from _form(item, ns, kinds, owner)
+                    yield from _form(item, ns, kinds, owner, complete)
         elif name in kinds and ("name" in child.attrib or child.get("uuid")):
-            yield from _form(child, ns, kinds, owner)
-        else:
+            yield from _form(child, ns, kinds, owner, complete)
+        elif not complete:
             props[name].append(child)
     yield ("form", tag, ((tag, identity),)), props, parent
 
 
-def _read(path, kinds):
+def _read(path, kinds, bodies=None):
     """Чужие тела (например, большие макеты) отсекаем по корневому тегу."""
     try:
         with path.open("rb") as f:
@@ -212,9 +274,10 @@ def _read(path, kinds):
         raise XgenError("Ошибка XML в %s — %s" % (path, error)) from error
     _normalize(root)
     if tag == "Form":
-        items = _form(root, ns, kinds)
+        items = _form(root, ns, kinds, complete=bodies is not None)
     else:
-        items = (item for node in root for item in _metadata(node, ns))
+        folder = path.parent if path.name == "Configuration.xml" else path.with_suffix("")
+        items = (item for node in root for item in _metadata(node, ns, bodies=bodies, folder=folder))
     result = {}
     for key, properties, parent in items:
         if key in result:
@@ -227,7 +290,7 @@ def _path(parts):
     return "/".join(tag + ("." + name if name else "") for tag, (_, name) in parts)
 
 
-def observations(pairs, kinds):
+def observations(pairs, kinds, bodies=None):
     """В памяти только текущая пара файлов. None означает потерю всего объекта."""
     for number, (source, export) in enumerate(pairs, 1):
         for folder in (source, export):
@@ -236,13 +299,13 @@ def observations(pairs, kinds):
         if source.samefile(export):
             raise XgenError("Исходный каталог и выгрузка совпадают")
         for path in _files(source):
-            original = _read(path, kinds)
+            original = _read(path, kinds, bodies)
             if not original:
                 continue
             relative = path.relative_to(source)
             target = export / relative
             try:
-                native = _read(target, kinds)
+                native = _read(target, kinds, bodies)
             except FileNotFoundError:
                 native = {}
             place = "%d/%s" % (number, relative.as_posix())

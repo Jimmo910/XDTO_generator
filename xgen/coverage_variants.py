@@ -17,13 +17,13 @@ VERDICTS = ("written", "empty only", "default", UNDECLARED, "changed", "lost",
 FIELDS = ("area", "type", "property", "value")
 
 
-def _catalog(model, rules):
+def _catalog(model, rules, *, complete=False):
     fm = model.form_model
     if not fm:
         raise XgenError(model.form_model_error or "Нет модели форм платформы")
     profile = form_model.profile()["model"]
-    removed = profile.get("removed_enum_values", {})
-    extra = rules["extra_excluded_pairs"].get(fm.get("platform_version"), [])
+    removed = {} if complete else profile.get("removed_enum_values", {})
+    extra = () if complete else rules["extra_excluded_pairs"].get(fm.get("platform_version"), [])
     excluded = Counter(fm.get("excluded", {}))
     excluded.setdefault("form", fm.get("ignored_count", 0))
     variants = set()
@@ -32,18 +32,18 @@ def _catalog(model, rules):
 
     def add(area, kind, prop, typ, enums):
         values = ("true", "false") if typ == "boolean" else enums.get(typ, ())
-        if area == "md" and kind in rules["service_kinds"]:
+        if not complete and area == "md" and kind in rules["service_kinds"]:
             excluded["service"] += 1
             excluded["service_values"] += len(values)
             return
-        if prop in rules["extension_only"]:
+        if not complete and prop in rules["extension_only"]:
             excluded["extension"] += 1
             excluded["extension_values"] += len(values)
             return
         key = (area, kind, prop)
         if typ == "boolean":
             booleans.add(key)
-        if area == "md" and typ == "ExternalProperty":
+        if not complete and area == "md" and typ == "ExternalProperty":
             excluded["body"] += 1
         elif area == "md" and kind + "." + prop in extra:
             excluded["extra"] += 1
@@ -265,16 +265,20 @@ def _markdown(rows, excluded, version):
     return "\n".join(lines) + "\n"
 
 
-def report(model, pairs, dst: Path, refusals=None):
+def report(model, pairs, dst: Path, refusals=None, *, complete=False):
     """Записать оба отчёта и вернуть счётчики и признак ошибки строгой проверки."""
     for target in (dst / "variants.csv", dst / "summary.md"):
         if target.is_symlink() or (refusals and target.exists() and target.samefile(refusals)):
             raise XgenError("Небезопасный путь отчёта %s" % target)
     rules = json.loads((paths.DATA / "coverage_variants.json").read_text(encoding="utf-8"))
-    variants, excluded, kinds, declared, booleans = _catalog(model, rules)
+    variants, excluded, kinds, declared, booleans = _catalog(model, rules, complete=complete)
     version = model.form_model.get("platform_version") or ""
     refused = _refusals(refusals, variants, version) if refusals else {}
-    evidence = _observe(variants, variant_xml.observations(pairs, kinds), booleans,
+    bodies = None
+    if complete:
+        bodies = {kind: [p.name for p in props if p.type_name == "ExternalProperty"]
+                  for kind, props in model.kinds.items()}
+    evidence = _observe(variants, variant_xml.observations(pairs, kinds, bodies), booleans,
                         _replacements(version))
     rows = dict(_resolve(variants, evidence, refused, declared))
     dst.mkdir(parents=True, exist_ok=True)

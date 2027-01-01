@@ -88,6 +88,33 @@ class Variants(unittest.TestCase):
         self.assertEqual(len(index), len(rows))
         return index
 
+    def test_full_sample_counts_attributes_children_and_external_bytes(self):
+        from xgen import coverage_variants
+
+        self.model.form_model["root_properties"].extend([
+            dict(name="ChildItems", type="ChildItems"), dict(name="version", type="string")])
+        self.model.form_model["enums"]["TableFieldEditMode"].append("Enter")
+        self.model.kinds["MetaDataObject"] = [prop("Configuration", "Configuration")]
+        form_xml = '<Form version="2.20"><EditMode>Enter</EditMode><ChildItems/></Form>'
+        pairs = [(self.root / "src", self.root / "export")]
+        for side, body in (("src", "A"), ("export", "B")):
+            folder = self.root / side
+            (folder / "Ext").mkdir(parents=True)
+            (folder / "Configuration.xml").write_text(config("One"))
+            (folder / "Ext/Help.xml").write_text(f"<Help>{body}</Help>")
+            (folder / "Form.xml").write_text(form_xml)
+        coverage_variants.report(self.model, pairs, self.dst, complete=True)
+        with (self.dst / "variants.csv").open(encoding="utf-8-sig") as stream:
+            rows = {(r["type"], r["property"], r["value"]): r["verdict"]
+                    for r in csv.DictReader(stream, delimiter=";")}
+        self.assertEqual(rows["Configuration", "Help", ""], "changed")
+        self.assertEqual(rows["MetaDataObject", "Configuration", ""], "written")
+        self.assertEqual(rows["Form", "ChildItems", ""], "empty only")
+        self.assertEqual(rows["Form", "version", ""], "written")
+        self.assertEqual(rows["Form", "EditMode", "Enter"], "written")
+        self.assertEqual(rows["Attribute", "ObjectBelonging", "One"], "not in the source")
+        self.assertEqual(rows["CommonModule", "Client", ""], "not in the source")
+
     def test_repeated_values_keep_the_full_sequence_for_comparison(self):
         def field(*values):
             tags = "".join(f"<Visible>{value}</Visible>" for value in values)
