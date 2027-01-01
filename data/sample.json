@@ -1,7 +1,10 @@
 {
   "platform_version": "8.3.27.2214",
   "xml_version": "2.20",
-  "profiles": {"8.5.1.1621": "sample/8.5.1.1621.json"},
+  "profiles": {
+    "8.5.1.1621": "sample/8.5.1.1621.json",
+    "8.5.4.2145": "sample/8.5.4.2145.json"
+  },
   "variants": 6551,
   "root_counts": [163, 21],
   "source": "Манифест gen matrix --kind Configuration --all-values --platform-cases, 8.3.27.2214, XML 2.20. Индексы с нуля, без DefaultConstantForm.",

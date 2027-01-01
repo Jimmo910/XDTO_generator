@@ -160,3 +160,23 @@ class Sample(unittest.TestCase):
                            [0], rename={"Second": "Legacy"})
         props = ET.parse(self.root / "Configuration.xml").find("Properties")
         self.assertEqual([(p.tag, p.text) for p in props], [("First", "A"), ("Legacy", "value")])
+
+    def test_extension_child_file_and_inline_field(self):
+        from xgen.cases import extensions, sample_extensions
+        from xgen.model.xdto import XDToModel
+
+        profile = sample.profile_for("8.5.4.2145")
+        model = XDToModel({}, {}, set(), [])
+        states = extensions.resilience_variants()
+        for index, state in enumerate(states):
+            with self.subTest(state=state["id"]), versioning.use_sample(profile):
+                root = self.root / str(index)
+                declaration = sample_extensions._child(
+                    "Table", "Data", root, model, profile["resilience"], state)
+                name = ET.fromstring(declaration).text
+                table = ET.parse(root / "Tables" / (name + ".xml")).getroot()
+                self.assertEqual(table.get("version"), "2.22")
+                actions = table.findall(".//{*}ActionOnConfigurationObjectMissing")
+                self.assertEqual([a.text for a in actions],
+                                 [state["actionOnConfigurationObjectMissing"]] * 2)
+                self.assertIsNotNone(table.find(".//{*}ChildObjects/{*}Field"))

@@ -252,6 +252,12 @@ def prepare_small(roots, root):
             if group or rename:
                 filled_root(src, cases, specs, group or [], rename=rename)
 
+    if profile.get("resilience"):
+        from xgen.cases import sample_extensions
+        from xgen.model.xdto import XDToModel
+
+        sample_extensions.build(small, XDToModel.from_source(version()), profile["resilience"])
+
 
 def run_small(root, data):
     work = root / "small-db"
