@@ -627,6 +627,39 @@
     }
   },
   "cases": {
+    "export_observations": [
+      {
+        "platform_version": "8.3.27.2214",
+        "xml_version": "2.20",
+        "source": "Проба ibcmd, импорт и выгрузка управляемых форм (verdicts.csv)",
+        "changed": [
+          {
+            "kinds": ["Form", "Page", "UsualGroup"],
+            "property": "ChildrenAlign",
+            "values": {
+              "TitlesLeftDataLeft": "ItemsLeftTitlesLeft",
+              "TitlesLeftDataRight": "ItemsRightTitlesLeft",
+              "TitlesRightDataLeft": "ItemsLeftTitlesRight",
+              "TitlesRightDataRight": "ItemsRightTitlesRight"
+            }
+          },
+          {
+            "kinds": ["UsualGroup"],
+            "property": "Representation",
+            "values": {"GroupBox": "StrongSeparation", "Margin": "NormalSeparation"}
+          },
+          {
+            "kinds": ["InputField"],
+            "property": "MultipleValuePictureShape",
+            "values": {"Square": "Rect"}
+          }
+        ],
+        "dropped": [
+          {"kind": "UsualGroup", "property": "Representation", "value": "Line"},
+          {"kind": "InputField", "property": "MultipleValuesPicture", "value": ""}
+        ]
+      }
+    ],
     "absent_values": [
       {
         "kind": "*",

@@ -670,7 +670,9 @@ def main(argv=None) -> int:
                             "в кейсах; по умолчанию только представимые")
     p_gen.add_argument("--all-values", action="store_true",
                        help="снять лимиты количества значений на свойство "
-                            "(maxValuesPerProperty/ByKind/ByProperty/ByList)")
+                            "в том числе для форм")
+    p_gen.add_argument("--include-default", action="store_true",
+                       help="включить значения по умолчанию в формы и gen variants")
     p_gen.add_argument("--body",
                        help="кейс одного тела, например ObjectModule")
     p_gen.add_argument("--verify", action="store_true",
@@ -692,7 +694,9 @@ def main(argv=None) -> int:
                        help="не добавлять служебные объекты (update_dbcfg)")
     p_gen.add_argument("--no-forms", action="store_true",
                        help="не добавлять варианты элементов форм")
-    p_gen.add_argument("--form-limit", type=int, default=2)
+    p_gen.add_argument("--form-limit", type=int, default=argparse.SUPPRESS,
+                       help="значений на свойство формы (matrix и combine: 2, "
+                            "при --all-values без ограничения)")
     p_gen.add_argument("--kinds", nargs="*", default=None,
                        help="устаревший список видов для combine; используйте --kind")
     p_gen.add_argument("--config-name", default="Конфигурация")

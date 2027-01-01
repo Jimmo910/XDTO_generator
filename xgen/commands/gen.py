@@ -107,7 +107,9 @@ def matrix(args) -> int:
         document = combine.build(
             target, version=args.version, xml_version=args.xml_version,
             limit=args.limit, with_forms=not args.no_forms,
-            form_limit=args.form_limit, kinds=kinds, bodies=args.bodies,
+            form_limit=getattr(args, "form_limit", "auto"),
+            kinds=kinds, bodies=args.bodies,
+            include_default=getattr(args, "include_default", False),
             model=model)
     except Exception as error:  # noqa: BLE001 - CLI: показать причину
         print("матрица не собралась: %s" % error, file=sys.stderr)
@@ -525,12 +527,20 @@ def form(args) -> int:
     return 0
 
 
+def _form_options(args):
+    limit = getattr(args, "form_limit", None)
+    options = {"limit": args.limit if limit is None else limit}
+    if getattr(args, "include_default", False):
+        options["include_default"] = True
+    return options
+
+
 def form_elements(args) -> int:
     from ..cases import form_elements as elements
 
     try:
         element_kind = (args.element or ["InputField"])[-1]
-        cases = elements.specs(element_kind, limit=args.limit)
+        cases = elements.specs(element_kind, **_form_options(args))
     except Exception as error:  # noqa: BLE001 - CLI: показать причину
         print("элементы не собрались: %s" % error, file=sys.stderr)
         return 2
@@ -652,6 +662,7 @@ def variants(args) -> int:
         "limit": args.limit,
         "property_filter": args.property,
         "family_filter": getattr(args, "family", None),
+        "include_default": getattr(args, "include_default", False),
         "include_standard": getattr(args, "with_standard", False),
         "all_values": getattr(args, "all_values", False),
         "compatibility": getattr(args, "compatibility", None),
@@ -893,8 +904,8 @@ def form_fields(args) -> int:
             else args.element
     with versioning.use(args.xml_version):
         try:
-            cases = fields.specs(element, limit=args.limit,
-                                  owner_kind=args.kind)
+            cases = fields.specs(element, owner_kind=args.kind,
+                                 **_form_options(args))
         except Exception as error:  # noqa: BLE001 - CLI: показать причину
             print("кейсы формы не собрались: %s" % error, file=sys.stderr)
             return 2

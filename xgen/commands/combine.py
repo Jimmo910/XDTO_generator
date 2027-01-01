@@ -16,9 +16,10 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Literal
 
 from .. import (children, defaults, form_model, generate, languages, paths,
-                textio, versioning)
+                textio, values, versioning)
 from ..cases import form_fields, helpers, variants
 from ..model import xdto
 from ..render import template_set
@@ -59,10 +60,13 @@ def _configuration(root: Path, objects, model=None,
 
 def build(dst, *, version: str | None = None,
           xml_version: str = "2.20", limit: int | None = None,
-          with_forms: bool = True, form_limit: int | None = 2,
+          with_forms: bool = True, form_limit: int | None | Literal["auto"] = "auto",
+          include_default: bool = False,
           form_parent: str = "Catalog", kinds=None,
           bodies: bool = False, model=None,
           source: str = "platform", edt_dir=None, langs=None) -> dict:
+    if form_limit == "auto":
+        form_limit = None if values.all_values() else 2
     if model is None:
         model = xdto.XDToModel.from_source(
             version, source=source, edt_dir=edt_dir)
@@ -163,28 +167,29 @@ def build(dst, *, version: str | None = None,
 
         form_count = 0
         if with_forms:
-            for case in form_fields.specs(limit=form_limit):
-                parent = "%s_%s" % (form_parent,
+            for owner, case in form_fields.owned_specs(
+                    form_parent, form_limit, include_default):
+                parent = "%s_%s" % (owner,
                                     case["uuid"].replace("-", "")[:32])
                 form_name = "Форма1"
                 text = generate.render_object(
-                    form_parent, parent,
+                    owner, parent,
                     children={"forms": [{"name": form_name}]})
-                _write(root / generate.collection_of(form_parent)
+                _write(root / generate.collection_of(owner)
                        / (parent + ".xml"), text)
                 generated_texts.append(text)
-                data = children.child_data("Form", form_name, form_parent,
+                data = children.child_data("Form", form_name, owner,
                                            parent)
-                form_text = generate.render_child(form_parent, "Form", data)
-                _write(root / generate.collection_of(form_parent) / parent
+                form_text = generate.render_child(owner, "Form", data)
+                _write(root / generate.collection_of(owner) / parent
                        / "Forms" / (form_name + ".xml"), form_text)
                 generated_texts.append(form_text)
-                body_text = form_fields.render(form_parent, parent, case)
-                _write(root / generate.collection_of(form_parent) / parent
+                body_text = form_fields.render(owner, parent, case)
+                _write(root / generate.collection_of(owner) / parent
                        / "Forms" / form_name / "Ext" / "Form.xml", body_text)
                 generated_texts.append(body_text)
-                objects.append((form_parent, parent))
-                helper_objects.append({"kind": form_parent, "name": parent})
+                objects.append((owner, parent))
+                helper_objects.append({"kind": owner, "name": parent})
                 form_count += 1
 
         only = None
@@ -246,7 +251,8 @@ def combine(args) -> int:
                          version=args.version, xml_version=args.xml_version,
                          limit=args.limit,
                          with_forms=not args.no_forms,
-                         form_limit=args.form_limit,
+                         form_limit=getattr(args, "form_limit", "auto"),
+                         include_default=getattr(args, "include_default", False),
                          kinds=args.kinds, bodies=args.bodies,
                          source=source, edt_dir=edt_dir,
                          langs=getattr(args, "languages", None))

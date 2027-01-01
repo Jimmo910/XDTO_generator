@@ -12,8 +12,9 @@ import re
 import xml.etree.ElementTree as ET
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from . import paths, versioning
+from . import paths, values, versioning
 from .errors import XgenError
 
 # Сложные/структурные свойства без автономного скалярного домена.
@@ -283,9 +284,11 @@ def _is_skipped_path(prop: dict, element_kind: str | None = None) -> bool:
         skipped.get("*") or ())
 
 
-def domain(prop: dict, limit: int = 4,
+def domain(prop: dict, limit: int | None | Literal["auto"] = "auto",
            element_kind: str | None = None) -> list[dict]:
     """Значения свойства: `[{text, xml, described}]`."""
+    if limit == "auto":
+        limit = None if values.all_values() else 4
     form = prop.get("form")
     default = prop.get("default")
     if form == "boolean":
@@ -303,8 +306,8 @@ def domain(prop: dict, limit: int = 4,
         return [{"text": str(first), "described": str(first)},
                 {"text": str(second), "described": str(second)}]
     if form == "enum":
-        values = enums().get(prop.get("type")) or []
-        return [{"text": value, "described": value} for value in values[:limit]]
+        items = enums().get(prop.get("type")) or []
+        return [{"text": value, "described": value} for value in items[:limit]]
     if form == "localized":
         from . import languages
 
