@@ -318,7 +318,7 @@ def run_small(root, data, model=None):
     work = root / "small-db"
     work.mkdir()
     pair = databases(work, data)
-    refused = sample_refusals.check(native, root, pair[0], data,
+    refused = sample_refusals.check(native, root, data,
                                    versioning.sample_profile().get("variant_refusals", ()))
     if model is not None:
         sample_refusals.composites(native, root, pair[0], data, model)

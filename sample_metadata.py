@@ -48,6 +48,15 @@ def _bodies(src, source, model):
     owner = _copy_owner(src, source, "AccumulationRegisters/AccumulationRegister_Base.xml")
     objects.append((kind, owner.name))
     configuration.write_root_files(owner, bodies.content(model, kind, owner.name, "AdditionalIndexes", "filled"))
+    with_helpers(src, objects, model)
+    for path in src.rglob("*.xml"):
+        if "Ext" not in path.relative_to(src).parts:
+            text = path.read_text(encoding="utf-8-sig")
+            textio.write_xml(path, text.replace("<Properties>", "<Properties><ObjectBelonging>Native</ObjectBelonging>"))
+
+
+def with_helpers(src, objects, model):
+    """Добавить адресаты ссылок до импорта, в том числе для составных типов."""
     for spec in helpers.specs(objects):
         kind, name = spec["kind"], spec["name"]
         generate.build_object(kind, name, src, model=model, children=helpers.children(spec),
@@ -56,10 +65,6 @@ def _bodies(src, source, model):
                               xml_version=versioning.current(), config_name="Матрица")
         objects.append((kind, name))
     combine._configuration(src, objects, model, versioning.current())
-    for path in src.rglob("*.xml"):
-        if "Ext" not in path.relative_to(src).parts:
-            text = path.read_text(encoding="utf-8-sig")
-            textio.write_xml(path, text.replace("<Properties>", "<Properties><ObjectBelonging>Native</ObjectBelonging>"))
 
 
 def _predefined(src, source, model, objects):

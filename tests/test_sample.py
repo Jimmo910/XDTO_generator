@@ -188,14 +188,14 @@ class Sample(unittest.TestCase):
         with versioning.use_sample(profile), patch("sample.native", side_effect=attempt) as run:
             message = profile["variant_refusals"][0]["message"]
             path = sample.run_small(self.root, self.root / "data")
-            run.assert_called_with(self.root / "refused/0", self.root / "small-db/db1",
+            run.assert_called_with(self.root / "refused/0", self.root / "refused/0/db",
                                    self.root / "data", "import", self.root / "refused/0/src", None)
             self.assertEqual(_refusals(path, {key}, build)[key][2], "Проба. " + message)
             message = "Другая ошибка"
             with self.assertRaisesRegex(RuntimeError, "Изменился отказ"):
-                sample_refusals.check(attempt, self.root, None, None, profile["variant_refusals"])
+                sample_refusals.check(attempt, self.root, None, profile["variant_refusals"])
             with self.assertRaisesRegex(RuntimeError, "приняла"):
-                sample_refusals.check(lambda *args: None, self.root, None, None, profile["variant_refusals"])
+                sample_refusals.check(lambda *args: None, self.root, None, profile["variant_refusals"])
 
     @patch("sample.native")
     def test_export_refusal_needs_successful_import(self, native):

@@ -4,9 +4,9 @@ import csv
 import json
 import xml.etree.ElementTree as ET
 
+import sample_metadata
 from xgen import textio, values, versioning
 from xgen.cases import configuration, eds, variants
-from xgen.commands import combine
 from xgen.coverage_variants import FIELDS
 
 
@@ -58,7 +58,7 @@ def try_one(native, folder, db, data, row):
     raise RuntimeError(f"Платформа приняла вариант в {folder}")
 
 
-def check(native, root, db, data, rows):
+def check(native, root, data, rows):
     """Сверить все отказы до публикации CSV, включая исходное значение."""
     if not rows:
         return None
@@ -74,6 +74,9 @@ def check(native, root, db, data, rows):
             node = ET.parse(path).find(f"./{{*}}{kind}/{{*}}Properties")
         if node is None or node.findtext("{*}" + prop) != value:
             raise RuntimeError(f"Нет исходного значения {kind}.{prop}={value} в {path}")
+        # Импорт старого режима совместимости меняет базу даже при отказе экспорта.
+        db = folder / "db"
+        native(folder, db, data, "create")
         message = try_one(native, folder, db, data, row)
         message = message.replace(str(folder), folder.relative_to(root).as_posix())
         results.append([versioning.sample_profile()["platform_version"], *(row[k] for k in FIELDS), message])
@@ -104,7 +107,7 @@ def composites(native, root, db, data, model):
             text, files = eds.render(name, spec)
             textio.write_xml(src / "ExternalDataSources" / (name + ".xml"), text)
             configuration.write_root_files(src / "ExternalDataSources" / name, files)
-            combine._configuration(src, [("ExternalDataSource", name)], model, versioning.current())
+            sample_metadata.with_helpers(src, [("ExternalDataSource", name)], model)
             try_one(native, folder, db, data, {"message": refusal["reason"]})
     if missing:
         raise RuntimeError(f"Не проверены отказы по составным типам: {sorted(missing)}")
