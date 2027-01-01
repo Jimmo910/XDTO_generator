@@ -171,10 +171,11 @@ class _Row(NamedTuple):
     first_difference: str
 
     def fails(self):
+        if self.changed_count > self.known_changes:
+            return True
         return self.verdict != "refused" and (
             self.verdict in ("lost", "empty only", "not in the source", UNDECLARED)
-            or self.lost_count > 0 or self.changed_count > self.known_changes
-            or self.undeclared_count > 0)
+            or self.lost_count > 0 or self.undeclared_count > 0)
 
 
 def _resolve(variants, evidence, refused, declared):
