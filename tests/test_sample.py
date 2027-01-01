@@ -77,6 +77,47 @@ class Sample(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Выгрузки различаются"):
             sample.check(self.root, [self.root])
 
+    @patch("sample.native")
+    def test_independent_loads_keep_order_and_skip_extensions(self, native):
+        self.write("sample.cf", "main")
+        extension = self.write("small/20/sample.cfe", "extension").parent
+        last = self.write("small/41/sample.cf", "last").parent
+        sample.independent_exports(self.root, [self.root, extension, last], self.root / "data")
+        calls = [c.args for c in native.call_args_list]
+        self.assertEqual([c[3] for c in calls], ["create", "load", "export", "load", "export"])
+        self.assertEqual([c[4] for c in calls[1:]],
+                         [folder / path for folder in (self.root, last)
+                          for path in ("sample.cf", "independent/again")])
+        self.assertTrue(all(c[1] == self.root / "main/db3" for c in calls))
+
+    def test_only_measured_dump_suffix_can_differ_after_cf(self):
+        info = "ConfigDumpInfo.xml"
+        prefix = '<Metadata configVersion="' + "a" * 32
+        source = prefix + '12abc345"/>'
+        loaded = prefix + '00000000"/>'
+        self.write("sample.cf", "cf")
+        self.write("native/" + info, source)
+        self.write("again/" + info, loaded)
+        with versioning.use_sample(sample.profile_for("8.5.1.1621")), self.assertRaises(RuntimeError):
+            sample.compare_exports(self.root)
+        with versioning.use_sample(sample.profile_for("8.5.4.2145")):
+            self.write("independent/again/" + info, source)
+            with self.assertRaisesRegex(RuntimeError, "двух загрузок"):
+                sample.compare_exports(self.root)
+            for wrong in (loaded.replace("aa", "ab"), loaded.replace("00", "01"),
+                          loaded.replace("Metadata", "Other")):
+                for tree in ("again", "independent/again"):
+                    self.write(tree + "/" + info, wrong)
+                with self.assertRaisesRegex(RuntimeError, "Выгрузки различаются"):
+                    sample.compare_exports(self.root)
+            for tree in ("again", "independent/again"):
+                self.write(tree + "/" + info, loaded)
+            self.assertEqual(sample.compare_exports(self.root), sample.digest(self.root / "native"))
+            self.assertIn(info, (self.root / "differences.tsv").read_text())
+            self.write("native/extra.xml", "A")
+            with self.assertRaisesRegex(RuntimeError, "Выгрузки различаются"):
+                sample.compare_exports(self.root)
+
     def test_archives_keep_small_trees_and_bodies(self):
         self.write("src/_manifest.json", "{}")
         for side in ("src", "native"):

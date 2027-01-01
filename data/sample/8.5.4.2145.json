@@ -5,6 +5,7 @@
   "variants": 7653,
   "root_counts": [205, 21],
   "probe_omissions": true,
+  "zero_config_version_suffix": true,
   "variant_refusals": [
     {"area": "md", "type": "Configuration", "property": "CompatibilityMode", "value": "Version8_1",
      "message": "Операция невозможна, при выполнении экспорта конфигурации в XML обнаружены ошибки: Несоответствие режима совместимости информационной базы. Для изменения режима совместимости используйте платформу 1С:Предприятие версии 8.2 или 8.3."},

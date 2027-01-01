@@ -6,6 +6,7 @@ import ctypes
 import gzip
 import hashlib
 import json
+import re
 import subprocess
 import tarfile
 import time
@@ -97,6 +98,41 @@ def digest(folder):
             for p in folder.rglob("*") if p.is_file()}
 
 
+def independent_exports(root, trees, data):
+    """Выгрузить каждый CF ещё раз в отдельной базе без импортов XML."""
+    db = root / "main/db3"
+    native(root / "main", db, data, "create")
+    for folder in trees:
+        cf = folder / "sample.cf"
+        if cf.is_file():
+            out = folder / "independent"
+            out.mkdir()
+            native(out, db, data, "load", cf)
+            native(out, db, data, "export", out / "again")
+
+
+def compare_exports(folder):
+    files = digest(folder / "native")
+    again = digest(folder / "again")
+    if not files or files.keys() != again.keys():
+        raise RuntimeError(f"Выгрузки различаются в {folder}")
+    changed = {path for path in files if files[path] != again[path]}
+    if versioning.sample_profile().get("zero_config_version_suffix") and (folder / "sample.cf").is_file():
+        if again != digest(folder / "independent/again"):
+            raise RuntimeError(f"Выгрузки из двух загрузок CF различаются в {folder}")
+        info = Path("ConfigDumpInfo.xml")
+        if changed == {info}:
+            direct = (folder / "native" / info).read_bytes()
+            expected = re.sub(rb'( configVersion="[0-9a-f]{32})[0-9a-f]{8}"', rb'\g<1>00000000"', direct)
+            if expected == (folder / "again" / info).read_bytes():
+                with (folder / "differences.tsv").open("x", encoding="utf-8") as report:
+                    print(info, files[info], again[info], sep="\t", file=report)
+                return files
+    if changed:
+        raise RuntimeError(f"Выгрузки различаются в {folder}")
+    return files
+
+
 def refusal_args(root):
     rows = versioning.sample_profile().get("variant_refusals", [])
     if not rows:
@@ -114,9 +150,7 @@ def refusal_args(root):
 def check(root, trees):
     with (root / "files.tsv").open("x", encoding="utf-8") as report:
         for folder in trees:
-            files = digest(folder / "native")
-            if not files or files != digest(folder / "again"):
-                raise RuntimeError(f"Выгрузки различаются в {folder}")
+            files = compare_exports(folder)
             with (folder / "native/Configuration.xml").open("rb") as stream:
                 _, element = next(ET.iterparse(stream, events=("start",)))
                 if element.get("version") != versioning.current():
@@ -378,6 +412,8 @@ def build(root, data):
     cycle(root, databases(work, data), data)
     run_small(root, data)
     trees = [root, *sorted((root / "small").iterdir())]
+    if versioning.sample_profile().get("zero_config_version_suffix"):
+        independent_exports(root, trees, data)
     rows = check(root, trees)
     pack(root, trees)
     prove(root, data, rows)
