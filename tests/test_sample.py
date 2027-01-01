@@ -195,6 +195,8 @@ class Sample(unittest.TestCase):
             self.write("roots/" + case["name"] + "/data", case["name"])
         profile = dict(sample.profile_for("8.5.4.2145"), root_counts=[2, 1],
                        cases=[0, 1], standalone=1, resilience=None)
+        profile["variant_refusals"] = [r for r in profile["variant_refusals"]
+                                       if r["property"] == "CompatibilityMode"]
         with versioning.use_sample(profile):
             sample.prepare_small(roots, self.root)
         small = self.root / "small"
