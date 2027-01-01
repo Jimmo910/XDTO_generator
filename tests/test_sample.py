@@ -12,7 +12,7 @@ from unittest.mock import patch
 import sample
 import sample_forms
 import sample_refusals
-from xgen import values, versioning
+from xgen import form_model, values, versioning
 from xgen.cases import eds, form_fields, variants
 
 
@@ -157,6 +157,17 @@ class Sample(unittest.TestCase):
                                        self.root: cases[2:]})
             with self.assertRaisesRegex(ValueError, "PDFDocumentField"):
                 sample_forms.predefined_sets(self.root, cases[2:])
+
+    def test_nested_tables_in_8327(self):
+        cases = [((kind, "Table", ""), {}) for kind in [*form_model.kinds(), "Form"]]
+        with versioning.use_sample(sample.profile_for("8.3.27.2214")):
+            groups = sample_forms.predefined_sets(self.root, cases)
+        self.assertEqual(len(groups.pop(self.root)), 17)
+        self.assertEqual(len(groups), 20)
+        for path, batch in groups.items():
+            (key, _), = batch
+            self.assertTrue(key[0].endswith("Field"))
+            self.assertEqual(path.name, key[0] + ".Table")
 
     @patch("sample.databases", return_value=("first", "second"))
     @patch("sample.native")
