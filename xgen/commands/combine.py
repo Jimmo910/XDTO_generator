@@ -62,11 +62,12 @@ def build(dst, *, version: str | None = None,
           with_forms: bool = True, form_limit: int | None = 2,
           form_parent: str = "Catalog", kinds=None,
           bodies: bool = False, model=None,
-          source: str = "platform", edt_dir=None, langs=None) -> dict:
+          source: str = "platform", edt_dir=None, langs=None,
+          platform_cases: bool = False) -> dict:
     if model is None:
         model = xdto.XDToModel.from_source(
             version, source=source, edt_dir=edt_dir)
-    rules = variants.load_rules()
+    rules = variants.platform_rules(model) if platform_cases else variants.load_rules()
     root = Path(dst)
     objects = []
     helper_objects = []
@@ -106,6 +107,13 @@ def build(dst, *, version: str | None = None,
                     model, kind, kind + "_Base", rules=rules, limit=limit,
                     bodies=bodies, xml_version=xml_version,
                     config_name="Матрица"):
+                if platform_cases and spec.get("eds_target"):
+                    from ..cases import eds
+
+                    refusal = eds.refusal(spec)
+                    if refusal:
+                        excluded.append(refusal)
+                        continue
                 blocked = next((ref for ref in sorted(blocked_helper_refs)
                                 if ref in text), None)
                 if blocked:
@@ -140,8 +148,13 @@ def build(dst, *, version: str | None = None,
         if needs_form_model and not (with_forms or bodies):
             form_model.require_complete()
         for kind, spec, text in pending:
-            _write(root / generate.collection_of(kind)
-                   / (spec["name"] + ".xml"), text)
+            path = root / generate.collection_of(kind) / (spec["name"] + ".xml")
+            if platform_cases and (spec.get("property") or "").endswith(
+                    ".BinaryDataStorageLocationUse"):
+                # Сохранить явное Use до того, как платформа опустит умолчание.
+                textio.write_binary(path, textio.encode_xml(text))
+            else:
+                _write(path, text)
             generated_texts.append(text)
             objects.append((kind, spec["name"]))
             # Спецификация нужна помощникам: по overrides видно WriteMode.

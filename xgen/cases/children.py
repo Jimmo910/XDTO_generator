@@ -62,6 +62,14 @@ def specs(model, parent_kind: str, child_kind: str,
         "value": None,
         "overrides": [],
     }]
+    if (child_kind == "Template" and rules.get("platformCases")
+            and parent_kind == rules["platformMatrix"]["templateOwner"]
+            and any(p.name == "TemplateType" for p in model.properties(child_kind))):
+        for value in rules["declarations"][:limit]:
+            case = identity.variant("%s.Template" % parent_kind, "TemplateType",
+                                    value, role="child")
+            result.append(dict(result[0], uuid=case["uuid"], marker=case["marker"],
+                               property="TemplateType", value=values.text(value)))
     if child_kind not in children.INLINE:
         return result  # форма/макет: свойства правятся в их собственном файле
 
@@ -151,11 +159,14 @@ def specs(model, parent_kind: str, child_kind: str,
 
 
 def render(parent_kind: str, parent_name: str, spec: dict,
-           extra: dict | None = None) -> str:
+           extra: dict | None = None, *, scoped: bool = False) -> str:
     """Родитель с одним ребёнком; правки — внутри ребёнка."""
     data = children.child_data(spec["child_kind"], spec["name"], parent_kind,
                                parent_name)
-    data["uuid"] = spec["uuid"]
+    # В общей матрице один маркер ребёнка встречается у разных владельцев.
+    # Для них сохраняем UUID из child_data, который учитывает владельца.
+    if not scoped:
+        data["uuid"] = spec["uuid"]
     mapping = children.children_map(spec["child_kind"], data)
     if spec.get("standard_attributes") is not None:
         mapping["standardAttributes"] = spec["standard_attributes"]
