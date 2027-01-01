@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import sample
+from xgen import values, versioning
+from xgen.cases import eds, form_fields, variants
 
 
 class Sample(unittest.TestCase):
@@ -96,3 +98,49 @@ class Sample(unittest.TestCase):
         self.assertEqual(calls[2][4], self.root / "sample.cfe")
         self.assertEqual(calls[3][4], calls[2][4])
         self.assertTrue(all(c[5] == "Дополнение" for c in calls))
+
+    def test_profile_scopes_generation_and_refusals(self):
+        item = dict(kind="ExternalDataSource", name="А", eds_property="Type",
+                    property="Table.Field.Type",
+                    value={"inner": values.fragment("composite_type", catalog="А", document="Б")})
+        build = "8.5.1.1621"
+        with versioning.use_sample(sample.profile_for(build)), patch("sample.run") as run:
+            sample.generate(self.root, "all")
+            args = run.call_args.args
+            self.assertEqual(args[args.index("--version") + 1], build)
+            self.assertEqual(args[args.index("--xml-version") + 1], "2.21")
+            self.assertFalse(form_fields._skipped_value("InputField", "QuickChoice", "auto"))
+            self.assertIn("Client", variants.platform_aliases(build)["CommonModule"])
+            self.assertIn("составной тип", eds.refusal(item, build)["reason"])
+            self.assertIsNone(eds.refusal(dict(item, property="Function.Type"), build))
+            self.assertIsNone(eds.refusal(item, "8.5.1.1622"))
+        self.assertEqual(sample.version(), "8.3.27.2214")
+        self.assertEqual(versioning.current(), "2.20")
+        self.assertFalse(variants.platform_aliases(build))
+        self.assertIsNone(eds.refusal(item, build))
+        with versioning.use("2.21"):
+            self.assertTrue(form_fields._skipped_value("InputField", "QuickChoice", "auto"))
+
+    def test_unknown_build_never_runs_platform(self):
+        with patch("sys.argv", ["sample.py", str(self.root), "--data", "data",
+                               "--version", "8.5.1.1622"]), patch("sample.build") as build, \
+                patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+            sample.main()
+        self.assertEqual(error.exception.code, 2)
+        build.assert_not_called()
+
+    def test_equal_exports_in_wrong_format_are_rejected(self):
+        for side in ("native", "again"):
+            self.write(side + "/Configuration.xml", '<MetaDataObject version="2.20"/>')
+        with versioning.use_sample(sample.profile_for("8.5.1.1621")), \
+                self.assertRaisesRegex(RuntimeError, "формат выгрузки"):
+            sample.check(self.root, [self.root])
+
+    def test_root_group_and_legacy_name_are_written(self):
+        self.write("Configuration.xml", "<Configuration><Properties><First/>"
+                   "<Second>value</Second></Properties></Configuration>")
+        sample.filled_root(self.root, [{"name": "example"}],
+                           {"example": [{"property": "First", "value": values.text("A")}]},
+                           [0], rename={"Second": "Legacy"})
+        props = ET.parse(self.root / "Configuration.xml").find("Properties")
+        self.assertEqual([(p.tag, p.text) for p in props], [("First", "A"), ("Legacy", "value")])

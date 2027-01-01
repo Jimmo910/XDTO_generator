@@ -13,10 +13,26 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from shutil import copyfile, copytree
 
-from xgen import cli
-from xgen.model import platform
+from xgen import cli, paths, versioning
+from xgen.model import platform, versions
 
 VERSION = "8.3.27.2214"
+
+
+def version():
+    return versioning.sample_profile().get("platform_version", VERSION)
+
+
+def profile_for(build):
+    profile = json.loads((paths.DATA / "sample.json").read_text(encoding="utf-8"))
+    if build != profile["platform_version"]:
+        name = profile["profiles"].get(build)
+        if not name:
+            raise ValueError(f"Нет профиля образца для {build}")
+        profile = json.loads((paths.DATA / name).read_text(encoding="utf-8"))
+    if profile["platform_version"] != build or profile["xml_version"] != versions.xml_version(build):
+        raise ValueError(f"Профиль не соответствует сборке {build}")
+    return profile
 
 
 def run(*args):
@@ -25,13 +41,13 @@ def run(*args):
 
 
 def generate(dst, kind, *flags):
-    run("gen", "matrix", "--version", VERSION, "--xml-version", "2.20",
+    run("gen", "matrix", "--version", version(), "--xml-version", versioning.current(),
         "--xdto-source", "platform", "--kind", kind, "--all-values", "--platform-cases",
         "--dst", dst, *flags)
 
 
 def native(folder, db, data, action, target=None, extension=None):
-    args = [platform.ibcmd(VERSION), "infobase"]
+    args = [platform.ibcmd(version()), "infobase"]
     if action == "create":
         args += ["create", "--create-database", "--locale=ru_RU"]
     else:
@@ -87,18 +103,25 @@ def check(root, trees):
             files = digest(folder / "native")
             if not files or files != digest(folder / "again"):
                 raise RuntimeError(f"Выгрузки различаются в {folder}")
+            with (folder / "native/Configuration.xml").open("rb") as stream:
+                _, element = next(ET.iterparse(stream, events=("start",)))
+                if element.get("version") != versioning.current():
+                    raise RuntimeError(f"Неожиданный формат выгрузки в {folder}")
             for path, sha in sorted(files.items()):
                 print((folder.relative_to(root) / path).as_posix(), sha, sep="\t", file=report)
     for export in ("native", "again"):
         pairs = [arg for folder in trees for arg in ("--pair", folder / "src", folder / export)]
-        run("coverage-variants", "--version", VERSION, "--dst", root / "check" / export, *pairs)
+        run("coverage-variants", "--version", version(), "--dst", root / "check" / export, *pairs)
     for name in ("variants.csv", "summary.md"):
         if (root / "check/native" / name).read_bytes() != (root / "check/again" / name).read_bytes():
             raise RuntimeError(f"Различаются отчёты {name}")
     with (root / "check/native/variants.csv").open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f, delimiter=";"))
-    if len(rows) != 6551 or any(row["verdict"] == "not in the source" for row in rows):
+    if len(rows) != versioning.sample_profile()["variants"] or any(
+            row["platform_version"] != version() or row["verdict"] == "not in the source"
+            for row in rows):
         raise RuntimeError("Неполный набор исходных вариантов")
+    copyfile(root / "check/native/variants.csv", root / "variants.csv")
     return rows
 
 
@@ -164,42 +187,55 @@ def fill_examples(root):
         form.read_text(encoding="utf-8-sig"), "ExtendedPresentation", values.local("Образец")))
 
 
-def filled_root(src, cases, profile):
-    """В отдельной конфигурации проверяем непустые значения при тех же адресатах."""
-    from xgen import textio, values, versioning
+def root_specs():
+    from xgen import values
     from xgen.cases import configuration
     from xgen.model.xdto import XDToModel
 
-    model = XDToModel.from_source(VERSION)
-    with values.use_all_values(True), versioning.use("2.20"), versioning.use_model(model):
-        specs = {c["name"]: c for c in configuration.specs(model, limit=None, bodies=False)}
-    changes = []
-    for i in profile["filled"]:
-        changes.extend(specs[cases[i]["name"]]["overrides"])
-    changes.extend([
-        {"property": "Synonym", "value": values.local("Образец")},
-        {"property": "Content", "value": values.item("Constant.Константа_Конфигурация")},
-        {"property": "RequiredMobileApplicationPermissions", "value": {"inner": profile["permission"]}},
-    ])
+    model = XDToModel.from_source(version())
+    with values.use_all_values(True), versioning.use_model(model):
+        return {c["name"]: c["overrides"] for c in configuration.specs(model, limit=None, bodies=False)}
+
+
+def filled_root(src, cases, specs, indices, profile=None, rename=None):
+    """Общие адресаты позволяют проверить несколько разных свойств в одном корне."""
+    from xgen import textio, values
+    from xgen.cases import variants
+
+    changes = [item for i in indices for item in specs[cases[i]["name"]]]
+    if profile:
+        changes.extend([
+            {"property": "Synonym", "value": values.local("Образец")},
+            {"property": "Content", "value": values.item("Constant.Константа_Конфигурация")},
+            {"property": "RequiredMobileApplicationPermissions", "value": {"inner": profile["permission"]}},
+        ])
     path = src / "Configuration.xml"
-    textio.write_xml(path, values.apply_overrides(path.read_text(encoding="utf-8-sig"), changes))
+    text = values.apply_overrides(path.read_text(encoding="utf-8-sig"), changes)
+    for source, target in (rename or {}).items():
+        text = variants.use_alias(text, target, {target: source})
+    textio.write_xml(path, text)
 
 
 def prepare_small(roots, root):
-    from xgen import paths
-
     doc = json.loads((roots / "_manifest.json").read_text(encoding="utf-8"))
-    profile = json.loads((paths.DATA / "sample.json").read_text(encoding="utf-8"))
+    profile = versioning.sample_profile()
     cases = doc["cases"]
-    if len(cases) != 163 or len(doc["extensions"]) != 21:
+    if [len(cases), len(doc["extensions"])] != profile["root_counts"]:
         raise ValueError("Изменился состав вариантов корня")
     selected = [cases[i] for i in profile["cases"]]
+    specs = root_specs()
     small = root / "small"
     for index, case in enumerate(selected + doc["extensions"] + [cases[profile["standalone"]]]):
         src = small / f"{index:02}" / "src"
         copytree(roots / case["name"], src)
         if index == len(selected) + len(doc["extensions"]):
-            filled_root(src, cases, profile)
+            filled_root(src, cases, specs, profile["filled"], profile)
+        elif index < len(selected):
+            key = str(profile["cases"][index])
+            group = profile.get("groups", {}).get(key)
+            rename = profile.get("rename", {}).get(key)
+            if group or rename:
+                filled_root(src, cases, specs, group or [], rename=rename)
 
 
 def run_small(root, data):
@@ -247,7 +283,7 @@ def form_controls(root, rows, mode):
             (start, end), = xmlwrite.blocks(text, prop)
             value = xmlwrite.element(prop, values.text(other)) if other and mode == "other" else ""
             textio.write_xml(dst / path, text[:start] + value + text[end:])
-    combine._configuration(dst, objects, XDToModel.from_source(VERSION))
+    combine._configuration(dst, objects, XDToModel.from_source(version()), versioning.current())
     return probes
 
 
@@ -286,10 +322,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dst", type=Path)
     parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--version", default=VERSION, help="Сборка платформы")
     args = parser.parse_args()
-    platform.ibcmd(VERSION)
-    root = args.dst.resolve()
-    data = args.data.resolve()
+    try:
+        profile = profile_for(args.version)
+    except ValueError as error:
+        parser.error(str(error))
+    with versioning.use_sample(profile):
+        build(args.dst.resolve(), args.data.resolve())
+
+
+def build(root, data):
+    platform.ibcmd(version())
     root.mkdir(parents=True)
     generate(root / "src", "all", "--include-default", "--bodies")
     fill_examples(root / "src")
