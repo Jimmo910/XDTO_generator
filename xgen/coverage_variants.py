@@ -14,6 +14,7 @@ from .errors import XgenError
 UNDECLARED = "omitted, default not in the model"
 VERDICTS = ("written", "empty only", "default", UNDECLARED, "changed", "lost",
             "refused", "not in the source")
+EXTRA_VERDICTS = ("not checked", "timeout")
 FIELDS = ("area", "type", "property", "value")
 
 
@@ -122,7 +123,7 @@ def _observe(variants, observations, booleans, replacements):
             value = variant_xml.scalar(nodes)
             key = (*prop, value) if value and (*prop, value) in variants else pair
             if native is None:
-                status, reason = "lost", missing
+                status, reason = missing
             else:
                 status, reason = variant_xml.compare(nodes, returned)
             if status == "written" and key[-1]:
@@ -174,14 +175,14 @@ class _Row(NamedTuple):
         if self.changed_count > self.known_changes:
             return True
         return self.verdict != "refused" and (
-            self.verdict in ("lost", "empty only", "not in the source", "timeout", UNDECLARED)
+            self.verdict in ("lost", "empty only", "not in the source", UNDECLARED, *EXTRA_VERDICTS)
             or self.lost_count > 0 or self.undeclared_count > 0)
 
 
 def _resolve(variants, evidence, refused, declared):
     # Контроль может встретиться позже. Учитываем результат и у значения, и у пары.
     seen, controls, bare = evidence
-    priority = ("written", "empty only", "changed", "default", UNDECLARED, "lost")
+    priority = ("written", "empty only", "changed", "default", UNDECLARED, "lost", "not checked")
     best = {}
     proven = defaultdict(set)
     counts = defaultdict(Counter)
@@ -222,7 +223,7 @@ def _resolve(variants, evidence, refused, declared):
 
 
 def _markdown(rows, excluded, version):
-    verdicts = VERDICTS + (("timeout",) if any(r.verdict == "timeout" for r in rows.values()) else ())
+    verdicts = VERDICTS + tuple(v for v in EXTRA_VERDICTS if any(r.verdict == v for r in rows.values()))
     empty = sum(row.proven == "empty" for row in rows.values())
     mixed = sum(row.verdict == "written" and (row.lost_count + row.changed_count > 0)
                 for row in rows.values())

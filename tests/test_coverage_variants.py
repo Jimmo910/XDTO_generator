@@ -88,6 +88,30 @@ class Variants(unittest.TestCase):
         self.assertEqual(len(index), len(rows))
         return index
 
+    def complete_rows(self, source, native):
+        from xgen import coverage_variants
+
+        pairs = [(self.root / "src", self.root / "export")]
+        self.pair(source, native)
+        coverage_variants.report(self.model, pairs, self.dst, complete=True)
+        with (self.dst / "variants.csv").open(encoding="utf-8-sig") as stream:
+            return {(r["type"], r["property"], r["value"]): r
+                    for r in csv.DictReader(stream, delimiter=";")}
+
+    def test_configuration_does_not_load_external_files(self):
+        kinds = ("ExternalReport", "ExternalDataProcessor")
+        self.model.kinds["MetaDataObject"] = [prop(k, k) for k in kinds]
+        for kind in kinds:
+            self.model.kinds[kind] = [prop("Name", "string")]
+        source = '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">' + "".join(
+            f'<{k} uuid="abc"><Properties><Name>A</Name></Properties></{k}>' for k in kinds)
+        rows = self.complete_rows(source + "</MetaDataObject>", "")
+        for kind in kinds:
+            for key in [(kind, "Name", ""), ("MetaDataObject", kind, "")]:
+                self.assertEqual(rows[key]["verdict"], "not checked")
+                self.assertIn("EPF", rows[key]["reason"])
+                self.assertEqual(rows[key]["lost_count"], "0")
+
     def test_full_model_follows_child_items_and_inherits_domains(self):
         import sample_forms
         from xgen import coverage_variants

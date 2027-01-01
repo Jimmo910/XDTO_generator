@@ -313,8 +313,10 @@ def observations(pairs, kinds, bodies=None):
             for key, (props, parent) in original.items():
                 area, kind, identity = key
                 result, owner = native.get(key, (None, ()))
-                missing = "В выгрузке нет объекта или элемента"
+                missing = "lost", "В выгрузке нет объекта или элемента"
+                if bodies is not None and identity[0][0] in ("ExternalReport", "ExternalDataProcessor"):
+                    missing = "not checked", "Внешний файл не входит в конфигурацию. Загрузка EPF и ERF не проверялась"
                 if result is not None and parent != owner:
-                    missing = "Элемент перенесён из %s в %s" % (_path(parent), _path(owner))
+                    missing = "lost", "Элемент перенесён из %s в %s" % (_path(parent), _path(owner))
                     result = None
                 yield area, kind, props, result, place, _path(parent + identity), missing
