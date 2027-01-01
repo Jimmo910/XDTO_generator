@@ -38,6 +38,35 @@ def load_rules(template_root=None) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def platform_rules(model) -> dict:
+    """Отдельная копия правил для матрицы с явными значениями."""
+    rules = load_rules()
+    profile = rules["platformMatrix"]
+    excluded = dict(rules["excludedByKind"])
+    for kind, aliases in profile["aliases"].items():
+        excluded[kind] = [p for p in excluded.get(kind, []) if p not in aliases]
+    by_kind = dict(rules["propertyValuesByKind"])
+    types = [t for t in profile["declarations"]
+             if t in model.enum_values("TemplateType")]
+    common = by_kind["CommonTemplate"]
+    by_kind["CommonTemplate"] = dict(
+        common, TemplateType=common["TemplateType"] + types)
+    return dict(rules, platformCases=True, excludedByKind=excluded,
+                propertyValuesByKind=by_kind, declarations=types)
+
+
+def alias(kind: str, prop: str) -> str | None:
+    return load_rules()["platformMatrix"]["aliases"].get(kind, {}).get(prop)
+
+
+def use_alias(text: str, kind: str, prop: str) -> str:
+    """Старое имя заменяет новое только в тегах свойства."""
+    source = alias(kind, prop)
+    if not source or "<%s>" % prop in text:
+        return text
+    return re.sub(r"(</?)%s(?=>)" % re.escape(source), r"\g<1>" + prop, text)
+
+
 @lru_cache(maxsize=None)
 def template_text(kind: str) -> str:
     """Текст шаблона вида или его детей (`*<Kind>_template.xml`)."""
@@ -281,7 +310,8 @@ def _specs(model, kind: str, base_name: str | None = None,
                "synonym": {"kind": kind, "role": "default"}}]
     self_paths = rules.get("selfPaths") or {}
     for prop in values.testable(model, kind, rules):
-        if not present(kind, prop):
+        if not present(kind, prop) and not (
+                rules.get("platformCases") and alias(kind, prop.name)):
             continue
         self_path = self_paths.get(prop.name)
         variants_for_prop = (_self_states(kind, prop, self_path)

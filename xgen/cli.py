@@ -673,6 +673,9 @@ def main(argv=None) -> int:
                             "в том числе для форм")
     p_gen.add_argument("--include-default", action="store_true",
                        help="включить значения по умолчанию в формы и gen variants")
+    p_gen.add_argument("--platform-cases", action="store_true",
+                       help="gen matrix: различать детей по владельцу, учесть "
+                            "отказы платформы и записать явные значения свойств")
     p_gen.add_argument("--body",
                        help="кейс одного тела, например ObjectModule")
     p_gen.add_argument("--verify", action="store_true",

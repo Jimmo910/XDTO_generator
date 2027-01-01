@@ -290,6 +290,8 @@ def _matrix(model, kind: str, base_name: str, limit: int | None = None,
             synonym=languages.items(spec["marker"]),
             marker=spec["marker"], children=children or None)
         if spec["property"]:
+            if rules.get("platformCases"):
+                text = variants.use_alias(text, kind, spec["property"])
             text = values.apply_overrides(text, [
                 override if isinstance(override, dict)
                 else {"property": override[0], "value": override[1]}
@@ -376,7 +378,8 @@ def _child_matrix(model, kind: str, base_name: str, rules, limit):
             # Регистру нужен ресурс, даже когда вариант проверяет реквизит:
             # без `minimalChildren` платформа отвергает объект.
             extra = variant_cases._minimal_children(kind, parent, rules)
-            text = child_cases.render(kind, parent, case, extra=extra)
+            text = child_cases.render(kind, parent, case, extra=extra,
+                                      scoped=rules.get("platformCases", False))
             spec = dict(case)
             spec.update({"kind": kind, "name": parent,
                          "parent_name": parent,
@@ -392,14 +395,17 @@ def _child_matrix(model, kind: str, base_name: str, rules, limit):
             elif child_kind == "Template":
                 data = child_data.child_data("Template", case["name"], kind,
                                              parent)
-                metadata = render_child(kind, "Template", data)
-                body = (paths.BODIES / "sheets"
-                        / "Template_Spreadsheet.xml").read_text(
-                            encoding="utf-8-sig")
+                if case["property"] == "TemplateType":
+                    data["templateType"] = values.describe(case["value"])
                 spec["extra_files"] = {
-                    "Templates/%s.xml" % case["name"]: metadata,
-                    "Templates/%s/Ext/Template.xml" % case["name"]: body,
+                    "Templates/%s.xml" % case["name"]: render_child(
+                        kind, "Template", data),
                 }
+                if data["templateType"] == "SpreadsheetDocument":
+                    path = "Templates/%s/Ext/Template.xml" % case["name"]
+                    spec["extra_files"][path] = (
+                        paths.BODIES / "sheets" / "Template_Spreadsheet.xml"
+                    ).read_text(encoding="utf-8-sig")
             if case["property"]:
                 spec["property"] = "%s.%s" % (child_kind, case["property"])
                 spec["synonym"] = {
@@ -458,7 +464,7 @@ def _nested_chain_matrix(model, kind: str, rules, limit):
     result = []
     for case in nested.nested_chain_specs(model, kind, rules, limit):
         parent = "%s_%s" % (kind, case["uuid"].replace("-", "")[:32])
-        text = nested.nested_chain_render(kind, parent, case)
+        text = nested.nested_chain_render(kind, parent, case, rules)
         spec = dict(case)
         spec.update({"kind": kind, "name": parent, "parent_name": parent})
         result.append((spec, text))

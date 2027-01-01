@@ -61,13 +61,16 @@ def _matrix_configuration(args) -> int:
             args.dst, _model(args), version=args.version,
             xml_version=args.xml_version, limit=args.limit,
             compatibility=getattr(args, "compatibility", None),
-            bodies=args.bodies, body=body)
+            bodies=args.bodies, body=body,
+            platform_cases=getattr(args, "platform_cases", False))
     except Exception as error:  # noqa: BLE001 - CLI: показать причину
         print("матрица конфигураций не собралась: %s" % error,
               file=sys.stderr)
         return 2
     print("Configuration: %d конфигураций -> %s"
           % (document["objects"], args.dst))
+    if document.get("extensions"):
+        print("Расширений для отдельной проверки: %d" % len(document["extensions"]))
     if getattr(args, "verify", False):
         from ..model import platform as discovery
         from ..verify import config_matrix
@@ -110,7 +113,7 @@ def matrix(args) -> int:
             form_limit=getattr(args, "form_limit", "auto"),
             kinds=kinds, bodies=args.bodies,
             include_default=getattr(args, "include_default", False),
-            model=model)
+            model=model, platform_cases=getattr(args, "platform_cases", False))
     except Exception as error:  # noqa: BLE001 - CLI: показать причину
         print("матрица не собралась: %s" % error, file=sys.stderr)
         return 2
@@ -1029,6 +1032,9 @@ def run(args) -> int:
 
 
 def _run(args) -> int:
+    if getattr(args, "platform_cases", False) and args.what != "matrix":
+        print("--platform-cases доступен только для gen matrix", file=sys.stderr)
+        return 2
     if args.what == "combine":
         return combine_mode(args)
     error = validate(args)
