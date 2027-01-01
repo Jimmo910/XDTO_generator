@@ -291,7 +291,8 @@ def _matrix(model, kind: str, base_name: str, limit: int | None = None,
             marker=spec["marker"], children=children or None)
         if spec["property"]:
             if rules.get("platformCases"):
-                text = variants.use_alias(text, kind, spec["property"])
+                text = variants.use_alias(text, spec["property"],
+                                          rules["aliases"].get(kind, {}))
             text = values.apply_overrides(text, [
                 override if isinstance(override, dict)
                 else {"property": override[0], "value": override[1]}

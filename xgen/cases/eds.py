@@ -260,7 +260,7 @@ def cube_variant(eds_name: str, cube: str = CUBE) -> dict:
     return data
 
 
-def refusal(spec: dict) -> dict | None:
+def refusal(spec: dict, version: str | None) -> dict | None:
     """В реестре хранится класс типа, в манифесте — конкретное значение."""
     if spec["eds_property"] != "Type":
         return None
@@ -269,7 +269,8 @@ def refusal(spec: dict) -> dict | None:
         return None
     path = paths.DATA / "refused.json"
     for rule in json.loads(path.read_text(encoding="utf-8"))["refused"]:
-        if (rule["kind"] == spec["kind"] and rule["property"] == spec["property"]
+        if (rule.get("platform_version", version) == version
+                and rule["kind"] == spec["kind"] and rule["property"] == spec["property"]
                 and rule["value"] == "composite"):
             return dict(rule, name=spec["name"], value=value)
     return None

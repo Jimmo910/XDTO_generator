@@ -1,13 +1,4 @@
 {
-  "platformMatrix": {
-    "source": "Импорт и экспорт XML 2.20 через ibcmd 8.3.27.2214",
-    "templateOwner": "Catalog",
-    "declarations": ["ActiveDocument", "GeographicalSchema"],
-    "aliases": {
-      "CommonModule": {"Client": "ClientOrdinaryApplication"},
-      "Configuration": {"SynchronousExtensionAndAddInCallUseMode": "SynchronousPlatformExtensionAndAddInCallUseMode"}
-    }
-  },
   "excludedProperties": [
     "Name",
     "name",

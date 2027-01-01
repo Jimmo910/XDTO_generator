@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 
 from .. import (children, defaults, form_model, generate, languages, paths,
@@ -57,6 +58,16 @@ def _configuration(root: Path, objects, model=None,
     generate.write_languages(root, xml_version, model=model, codes=active)
 
 
+def _keep_unique_uuids(pending):
+    """После исключений оставляем UUID по владельцу только у повторов."""
+    counts = Counter(uid for _, spec, _ in pending for uid in spec.get("child_uuids", ()))
+    for kind, spec, text in pending:
+        for original, scoped in spec.get("child_uuids", {}).items():
+            if counts[original] == 1:
+                text = text.replace('uuid="%s"' % scoped, 'uuid="%s"' % original)
+        yield kind, spec, text
+
+
 def build(dst, *, version: str | None = None,
           xml_version: str = "2.20", limit: int | None = None,
           with_forms: bool = True, form_limit: int | None = 2,
@@ -67,7 +78,8 @@ def build(dst, *, version: str | None = None,
     if model is None:
         model = xdto.XDToModel.from_source(
             version, source=source, edt_dir=edt_dir)
-    rules = variants.platform_rules(model) if platform_cases else variants.load_rules()
+    rules = (variants.platform_rules(model, version) if platform_cases
+             else variants.load_rules())
     root = Path(dst)
     objects = []
     helper_objects = []
@@ -110,7 +122,7 @@ def build(dst, *, version: str | None = None,
                 if platform_cases and spec.get("eds_target"):
                     from ..cases import eds
 
-                    refusal = eds.refusal(spec)
+                    refusal = eds.refusal(spec, version)
                     if refusal:
                         excluded.append(refusal)
                         continue
@@ -147,7 +159,7 @@ def build(dst, *, version: str | None = None,
                 helper_specs = preview
         if needs_form_model and not (with_forms or bodies):
             form_model.require_complete()
-        for kind, spec, text in pending:
+        for kind, spec, text in (_keep_unique_uuids(pending) if platform_cases else pending):
             path = root / generate.collection_of(kind) / (spec["name"] + ".xml")
             if platform_cases and (spec.get("property") or "").endswith(
                     ".BinaryDataStorageLocationUse"):
