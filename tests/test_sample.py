@@ -314,6 +314,43 @@ class Sample(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Нет исходного значения"):
                 sample_refusals.check(attempt, self.root, None, [dict(rows[0], value="DontUse")])
 
+    @patch("sample.ctypes.windll", create=True)
+    @patch("sample.subprocess.Popen")
+    @patch("sample.platform.ibcmd", return_value="ibcmd")
+    def test_affinity_only_on_request(self, ibcmd, popen, windows):
+        process = popen.return_value.__enter__.return_value
+        process.wait.return_value = 0
+        profile = sample.profile_for("8.3.27.2214")
+        pin = windows.kernel32.SetProcessAffinityMask
+        with versioning.use_sample(profile):
+            sample.native(self.root, Path("first"), "data", "create")
+            pin.assert_not_called()
+            for cpu in (0, 4):
+                profile["cpu"] = cpu
+                sample.native(self.root, Path(str(cpu)), "data", "create")
+        self.assertEqual([call.args[1].value for call in pin.call_args_list], [1, 16])
+
+    @patch("sample.ctypes.windll", create=True)
+    @patch("sample.build")
+    def test_cpu_must_be_allowed_before_generation(self, build, windows):
+        def mask(handle, allowed, system):
+            allowed._obj.value = 4
+            return True
+
+        windows.kernel32.GetProcessAffinityMask.side_effect = mask
+
+        def run(*args):
+            self.assertEqual(versioning.sample_profile()["cpu"], 2)
+            return []
+
+        build.side_effect = run
+        args = ["sample.py", "out", "--data", "data", "--cpu"]
+        with patch("sys.argv", args + ["0"]), patch("sys.stderr"), self.assertRaises(SystemExit):
+            sample.main()
+        build.assert_not_called()
+        with patch("sys.argv", args + ["2"]), patch("builtins.print"):
+            self.assertEqual(sample.main(), 0)
+
     def test_unknown_build_never_runs_platform(self):
         with patch("sys.argv", ["sample.py", str(self.root), "--data", "data",
                                "--version", "8.5.1.1622"]), patch("sample.build") as build, \

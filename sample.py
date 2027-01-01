@@ -68,13 +68,11 @@ def native(folder, db, data, action, target=None, extension=None):
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out,
                               stderr=subprocess.STDOUT) as process:
             try:
-                mask, system = ctypes.c_size_t(), ctypes.c_size_t()
-                handle = ctypes.c_void_p(int(process._handle))
-                if not ctypes.windll.kernel32.GetProcessAffinityMask(
-                        handle, ctypes.byref(mask), ctypes.byref(system)):
-                    raise ctypes.WinError()
-                if not ctypes.windll.kernel32.SetProcessAffinityMask(handle, mask.value & -mask.value):
-                    raise ctypes.WinError()
+                cpu = versioning.sample_profile().get("cpu")
+                if cpu is not None:
+                    handle = ctypes.c_void_p(int(process._handle))
+                    if not ctypes.windll.kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(1 << cpu)):
+                        raise ctypes.WinError()
                 code = process.wait(timeout=600)
             except subprocess.TimeoutExpired:
                 process.kill()
@@ -425,11 +423,22 @@ def main():
     parser.add_argument("--version", default=VERSION, help="Сборка платформы")
     parser.add_argument("--retry-stalled", action="store_true",
                         help="Импортировать также группу пар, которые раньше не уложились в 600 с")
+    parser.add_argument("--cpu", type=int, help="Номер логического процессора для ibcmd, начиная с нуля")
     args = parser.parse_args()
     try:
         profile = profile_for(args.version)
     except ValueError as error:
         parser.error(str(error))
+    if args.cpu is not None:
+        if not 0 <= args.cpu < ctypes.sizeof(ctypes.c_size_t) * 8:
+            parser.error("Номер процессора вне диапазона маски")
+        allowed, system = ctypes.c_size_t(), ctypes.c_size_t()
+        if not ctypes.windll.kernel32.GetProcessAffinityMask(
+                ctypes.c_void_p(-1), ctypes.byref(allowed), ctypes.byref(system)):
+            raise ctypes.WinError()
+        if not allowed.value & (1 << args.cpu):
+            parser.error("Процессор недоступен для этого запуска")
+        profile["cpu"] = args.cpu
     with versioning.use_sample(profile):
         rows = build(args.dst.resolve(), args.data.resolve(), args.retry_stalled)
     counts = Counter(row["verdict"] for row in rows)
