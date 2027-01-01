@@ -329,6 +329,8 @@ def _matrix(model, kind: str, base_name: str, limit: int | None = None,
     if bodies:
         from .cases import bodies as body_cases
 
+        if rules.get("platformCases") and values.all_values():
+            _attach_template_bodies(result)
         for spec in body_cases.matrix_specs(model, kind, base_name,
                                              config_name=config_name):
             text = render_object(
@@ -345,6 +347,28 @@ def _matrix(model, kind: str, base_name: str, limit: int | None = None,
                 text = values.apply_overrides(text, normalized)
             result.append((spec, text))
     return result
+
+
+def _attach_template_bodies(cases):
+    """Для типов без продюсера проверяем только декларацию макета."""
+    from .bodies import templates
+    from .cases import children
+
+    supported = {"SpreadsheetDocument", *templates.template_types()}
+    for spec, _ in cases:
+        if spec.get("property") not in ("TemplateType", "Template.TemplateType"):
+            continue
+        template_type = spec["synonym"]["value"]
+        if template_type not in supported:
+            continue
+        name = spec["name"]
+        prefix = ""
+        if spec["property"] == "Template.TemplateType":
+            name = children.child_name("Template")
+            prefix = "Templates/%s/" % name
+        files = templates.template_files(template_type, name=name)
+        spec.setdefault("extra_files", {}).update(
+            (prefix + path, body) for path, body in files.items())
 
 
 def _child_matrix(model, kind: str, base_name: str, rules, limit):

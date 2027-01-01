@@ -76,6 +76,44 @@ class PlatformCases(unittest.TestCase):
             self.assertIn("ActiveDocument", types)
             self.assertNotIn("GeographicalSchema", types)
 
+    def test_full_matrix_writes_template_bodies_and_section_attributes(self):
+        class FullModel(Model):
+            def properties(self, kind):
+                if kind == "TabularSection":
+                    return [Property("StandardAttributes", "StandardAttributes",
+                                     "xs", False, False, None, 1)]
+                return super().properties(kind)
+
+            def child_object_order(self, kind):
+                if kind == "Catalog":
+                    return ["Template", "TabularSection"]
+                return super().child_object_order(kind)
+
+            def enum_values(self, name):
+                if name == "TemplateType":
+                    return ["SpreadsheetDocument", "BinaryData", "AddIn"]
+                return super().enum_values(name)
+
+        model = FullModel()
+        with values.use_all_values(True):
+            rules = variants.platform_rules(model)
+            cases = [item for kind in ("Catalog", "CommonTemplate")
+                     for item in generate.matrix(model, kind, "Base", rules=rules,
+                                                 bodies=True)]
+        section, = [ET.fromstring(xml) for spec, xml in cases
+                    if spec.get("property") == "TabularSection.StandardAttributes"]
+        line = section.find(".//{*}TabularSection/{*}Properties/"
+                            "{*}StandardAttributes/{*}StandardAttribute")
+        self.assertEqual(line.get("name"), "LineNumber")
+        self.assertEqual(line.findtext("{*}FillChecking"), "ShowError")
+        for key, prefix in (("Template.TemplateType", "Templates/Макет1/"),
+                            ("TemplateType", "")):
+            files = {s["synonym"]["value"]: s.get("extra_files", {})
+                     for s, _ in cases if s.get("property") == key}
+            self.assertTrue(files["BinaryData"][prefix + "Ext/Template.bin"])
+            self.assertFalse(any("Ext/" in path for path in files["AddIn"]))
+            self.assertNotIn("TextDocument", files)
+
     @patch("xgen.commands.combine.helpers.specs", return_value=[])
     def test_explicit_storage_value_survives_writing(self, _helpers):
         with tempfile.TemporaryDirectory() as tmp:

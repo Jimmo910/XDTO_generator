@@ -151,12 +151,13 @@ def root_specs(owner_kind: str = "Catalog", limit: int | None = None,
 
 
 def _element_domain(kind: str, prop: dict, limit: int | None) -> list[dict]:
-    # Для свойства, которое платформа теряет целиком, воспроизводим
-    # измеренную пробу с пустым тегом.
+    # Пустой тег из контрольной пробы дополняет обычный домен картинок.
+    domain = form_model.domain(prop, element_kind=kind)
     for row in _observations().get("dropped", ()):
         if (kind, prop["name"], "") == (row["kind"], row["property"], row["value"]):
-            return [{"described": "", "empty_tag": True}][:limit]
-    return form_model.domain(prop, element_kind=kind)[:limit]
+            return [{"described": "", "empty_tag": True},
+                    *(dict(item, probe=True) for item in domain)][:limit]
+    return domain[:limit]
 
 
 def specs(element: str | None = None, limit: int | None = None,
@@ -193,7 +194,7 @@ def specs(element: str | None = None, limit: int | None = None,
                 same = value["described"] == prop.get("default")
                 if same and not include_default:
                     continue
-                if not value.get("empty_tag") and _skipped_value(
+                if not (value.get("empty_tag") or value.get("probe")) and _skipped_value(
                         kind_name, prop["name"], str(value["described"])):
                     continue
                 case = identity.variant(

@@ -46,11 +46,14 @@ def platform_rules(model) -> dict:
     for kind, aliases in profile["aliases"].items():
         excluded[kind] = [p for p in excluded.get(kind, []) if p not in aliases]
     by_kind = dict(rules["propertyValuesByKind"])
-    types = [t for t in profile["declarations"]
-             if t in model.enum_values("TemplateType")]
+    available = model.enum_values("TemplateType")
+    types = [t for t in profile["declarations"] if t in available]
     common = by_kind["CommonTemplate"]
-    by_kind["CommonTemplate"] = dict(
-        common, TemplateType=common["TemplateType"] + types)
+    common_types = common["TemplateType"] + types
+    if values.all_values():
+        common_types = list(available)
+        types = [t for t in available if t != "SpreadsheetDocument"]
+    by_kind["CommonTemplate"] = dict(common, TemplateType=common_types)
     return dict(rules, platformCases=True, excludedByKind=excluded,
                 propertyValuesByKind=by_kind, declarations=types)
 

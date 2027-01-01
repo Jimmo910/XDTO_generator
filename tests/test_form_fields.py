@@ -249,6 +249,11 @@ class Cases(unittest.TestCase):
             picture = next(c for c in cases if c["property"] == "MultipleValuesPicture")
             self.assertIn("<MultipleValuesPicture/>",
                           form_fields.render("Catalog", "Тест", picture))
+            pictures = [ET.fromstring(form_fields.render("Catalog", "Тест", c))
+                        for c in cases if c["property"] == "MultipleValuesPicture"]
+            self.assertEqual({p.findtext(".//{*}MultipleValuesPicture/{*}Ref")
+                              for p in pictures},
+                             {None, "StdPicture.AddListItem", "StdPicture.Refresh"})
             default = next(c for c in cases if c["property"] == "Visible"
                            and c["same_as_default"])
             self.assertIn("<Visible>true</Visible>",

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .. import children, generate, identity, paths, values, versioning
+from .. import children, defaults, generate, identity, paths, values, versioning
 from ..cases import variants
 from ..modelfilter import parent_property_allowed
 from ..render import template_set
@@ -72,6 +72,16 @@ def specs(model, parent_kind: str, child_kind: str,
                                property="TemplateType", value=values.text(value)))
     if child_kind not in children.INLINE:
         return result  # форма/макет: свойства правятся в их собственном файле
+
+    if (child_kind == "TabularSection" and rules.get("platformCases")
+            and values.all_values() and limit != 0
+            and any(p.name == "StandardAttributes" for p in model.properties(child_kind))):
+        for item in rules["platformMatrix"]["sectionAttributes"].get(parent_kind, [])[:limit]:
+            case = identity.variant(parent_kind + "." + child_kind,
+                                    "StandardAttributes", item["name"], role="child")
+            result.append(dict(result[0], uuid=case["uuid"], marker=case["marker"],
+                               property="StandardAttributes", value=values.text(item["name"]),
+                               child_standard=defaults.standard_attribute(item)))
 
     # Пул ссылок тот же, что у объекта: без него ссылочные свойства ребёнка
     # молча выпадали. Ссылки адресуются объектам конфигурации, а не самому
@@ -167,6 +177,8 @@ def render(parent_kind: str, parent_name: str, spec: dict,
     # Для них сохраняем UUID из child_data, который учитывает владельца.
     if not scoped:
         data["uuid"] = spec["uuid"]
+    if spec.get("child_standard"):
+        data["standardAttributes"] = [spec["child_standard"]]
     mapping = children.children_map(spec["child_kind"], data)
     if spec.get("standard_attributes") is not None:
         mapping["standardAttributes"] = spec["standard_attributes"]
