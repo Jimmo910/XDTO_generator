@@ -245,6 +245,23 @@ class Variants(unittest.TestCase):
                 self.assertEqual(rows["md", "Catalog", name, ""]["verdict"], "changed")
         self.assertIn("9", rows["md", "Catalog", "CodeLength", ""]["reason"])
 
+    def test_omitted_empty_metadata_is_neither_lost_nor_proven(self):
+        self.model.kinds = {"Configuration": [prop("Comment", "string")]}
+        self.model.form_model.update(kinds=[], root_properties=[])
+        key = ("md", "Configuration", "Comment", "")
+        blank = config("").replace("<Mode></Mode>", "<Comment/>")
+        omitted = blank.replace("<Comment/>", "")
+        self.pair(blank, omitted)
+        row = self.count("--strict", code=1)[key]
+        self.assertEqual((row["verdict"], row["proven"], row["lost_count"]), ("empty only", "", "0"))
+        filled = blank.replace("<Comment/>", "<Comment>A</Comment>")
+        self.pair(filled, filled)
+        row = self.count("--strict")[key]
+        self.assertEqual((row["verdict"], row["proven"]), ("written", "nonempty"))
+        self.pair(filled, omitted)
+        self.pair(blank, None)
+        self.assertEqual(self.count("--strict", code=1)[key]["lost_count"], "2")
+
     def test_pair_evidence_and_xml_whitespace(self):
         self.model.kinds = {}
         self.model.form_model.update(kinds=[], root_properties=[{"name": "Title", "type": "string"}])
@@ -434,8 +451,18 @@ class Variants(unittest.TestCase):
         self.assertEqual(rows["form", "Form", "Title", ""]["verdict"], "written")
         self.assertEqual(rows["form", "AutoCommandBar", "Title", ""]["verdict"],
                          "not in the source")
-        filled = xml.replace('/>', '><Title>B</Title></AutoCommandBar>')
+        panel = '<AutoCommandBar name="" id="-1"><Title>B</Title></AutoCommandBar>'
+        filled = xml.replace(bar, panel)
         self.pair(filled, filled)
+        key = ("form", "AutoCommandBar", "Title", "")
+        self.assertEqual(self.count()[key]["verdict"], "written")
+        self.pair(filled, xml)
+        self.assertEqual(self.count()[key]["lost_count"], "1")
+        group = '<UsualGroup name="G">' + panel + '</UsualGroup>'
+        self.pair(form(group + panel), form(group.replace(">B<", ">C<") + panel))
+        self.assertEqual(self.count()[key]["changed_count"], "1")
+        duplicate = filled.replace("</Form>", panel + "</Form>")
+        self.pair(duplicate, duplicate)
         self.count(code=2)
 
     def test_moved_form_element_and_anonymous_metadata(self):

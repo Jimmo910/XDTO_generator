@@ -49,6 +49,25 @@ class Sample(unittest.TestCase):
         self.assertEqual(body.read_text(), "<Form><Comment/></Form>")
         self.assertEqual(ET.parse(explicit).findtext(".//BinaryDataStorageLocationUse"), "Use")
 
+    @patch("sample.native")
+    @patch("sample.form_controls")
+    @patch("xgen.cf.container._parse_container", return_value={"id.0": b"A"})
+    @patch("xgen.cf.detect_format", return_value=(None, 0))
+    @patch("xgen.cf.parse_file")
+    def test_control_bodies(self, parse, detect, container, controls, native):
+        for i, (bare, other, value, valid) in enumerate([
+                (b"A", b"B", "false", True), (b"A", b"A", "", True),
+                (b"B", b"C", "false", False), (b"A", b"A", "false", False)]):
+            with self.subTest(case=i):
+                root = self.write(f"{i}/sample.cf", "").parent
+                controls.return_value = [("InputField", "Flag", "auto", value, "id.0")]
+                parse.side_effect = [{"id.0": body} for body in (b"A", bare, other)]
+                if valid:
+                    sample.prove(root, None, [])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "InputField.Flag"):
+                        sample.prove(root, None, [])
+
     def test_unequal_exports_stop_before_counting(self):
         self.write("native/a.xml", "A")
         self.write("again/a.xml", "B")

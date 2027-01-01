@@ -173,9 +173,11 @@ def _form(node, ns, kinds, parent=()):
     if tag == "Form" and not (node.get("name") or node.get("uuid")):
         identity = ("root", "")
     elif (tag == "AutoCommandBar" and node.get("name") == "" and node.get("id") == "-1"
-          and not node.get("uuid") and not len(node)):
-        # Пустая панель каркаса не содержит наблюдаемых свойств.
-        return
+          and not node.get("uuid")):
+        # Пустой каркас не служит контрольным примером умолчаний.
+        if not len(node):
+            return
+        identity = ("auto", _path(parent))
     else:
         identity = _identity(node, node.get("name"))
     owner = parent + ((tag, identity),)

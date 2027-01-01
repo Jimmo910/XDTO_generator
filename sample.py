@@ -276,7 +276,10 @@ def prove(root, data, rows):
         for probe in probes:
             if main[probe[-1]] != bodies[0][probe[-1]]:
                 raise RuntimeError("Контроль отличается от основной формы " + probe[-1])
-            writer.writerow([*probe, *(hashlib.sha256(tree[probe[-1]]).hexdigest() for tree in bodies)])
+            full, bare, other = (tree[probe[-1]] for tree in bodies)
+            writer.writerow([*probe, *(hashlib.sha256(body).hexdigest() for body in (full, bare, other))])
+            if full != bare or (probe[3] and full == other):
+                raise RuntimeError(f"Не подтвердилась проверка тела формы для {probe[0]}.{probe[1]}")
 
 
 def main():

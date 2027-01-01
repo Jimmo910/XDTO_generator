@@ -188,10 +188,13 @@ def _resolve(variants, evidence, refused, declared):
     for key, outcomes in seen.items():
         pair = (*key[:3], "")
         for (status, empty, known), (count, (place, identity, reason)) in outcomes.items():
-            if status == "omitted":
-                status, reason = _omission(key, declared, controls, bare)
             if status in ("written", "empty only"):
                 proven[pair].add("empty" if empty else "nonempty")
+            elif status == "omitted":
+                if key[0] == "md" and empty:
+                    status, reason = "empty only", "Платформа опустила пустое свойство метаданных"
+                else:
+                    status, reason = _omission(key, declared, controls, bare)
             sample = (empty, priority.index(status), place, reason)
             for target in {key, pair}:
                 best[target] = min(sample, best.get(target, sample))
