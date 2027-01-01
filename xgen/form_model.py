@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -123,7 +124,10 @@ def _parse_form_xdto(root):
                 for prop in object_type.findall(_XDTO + "property")
                 if prop.get("form") != "Attribute"
             ]
-            types[name] = {"base": base, "props": props}
+            attributes = {p.get("name"): _local_type(p.get("type"))
+                          for p in object_type.findall(_XDTO + "property")
+                          if p.get("form") == "Attribute"}
+            types[name] = {"base": base, "props": props, "attributes": attributes}
     return types, local_enums, predefined
 
 
@@ -137,7 +141,7 @@ def _form_of_type(type_name, all_enums):
     return None
 
 
-def _flatten_props(types, all_enums, name, seen=None):
+def _flatten_props(types, all_enums, name, seen=None, skipped=None):
     """Свойства типа с наследованием; порядок — базовый тип, затем свои."""
     seen = set(seen or ())
     info = types.get(name)
@@ -147,13 +151,17 @@ def _flatten_props(types, all_enums, name, seen=None):
     result = []
     base = info["base"]
     if base and base in types and base not in seen:
-        result.extend(_flatten_props(types, all_enums, base, seen))
+        result.extend(_flatten_props(types, all_enums, base, seen, skipped))
+    if skipped is not None:
+        skipped.update(info.get("attributes", {}))
     known = {item["name"] for item in result}
     for prop_name, prop_type, default in info["props"]:
-        if prop_name in ("id", "name") or prop_name in known:
+        if prop_name in known:
             continue
         form = _form_of_type(prop_type, all_enums)
-        if form is None:
+        if form is None or prop_name in ("id", "name"):
+            if skipped is not None:
+                skipped[prop_name] = prop_type if form else None
             continue
         prop = {"name": prop_name, "type": prop_type or "",
                 "form": form, "default": default}
@@ -192,14 +200,33 @@ def _build_form_model(path, types, all_enums, predefined, rules):
     """Собрать итоговую модель из разобранных типов и профиля данных."""
     model_rules = rules.get("model", {})
     ignored = _ignored_props(model_rules, predefined)
-    ignored_count = 0
+    removed = model_rules.get("removed_enum_values") or {}
+    excluded = Counter()
+
+    def value_count(typ):
+        return 2 if typ == "boolean" else len(all_enums.get(typ, ()))
 
     def properties_of(name):
-        nonlocal ignored_count
         skip = ignored.get("*", set()) | ignored.get(name, set())
-        props = _flatten_props(types, all_enums, name)
-        kept = [prop for prop in props if prop["name"] not in skip]
-        ignored_count += len(props) - len(kept)
+        skipped = {}
+        props = _flatten_props(types, all_enums, name, skipped=skipped)
+        kept = []
+        for prop in props:
+            skipped.pop(prop["name"], None)
+            typ = prop["type"]
+            if prop["name"] in skip:
+                excluded["form"] += 1
+                excluded["form_values"] += value_count(typ)
+            else:
+                kept.append(prop)
+                if typ in removed:
+                    excluded["removed"] += len(set(all_enums.get(typ, ())) & set(removed[typ]))
+        for typ in skipped.values():
+            if typ is None:
+                excluded["complex"] += 1
+            else:
+                excluded["attribute"] += 1
+                excluded["attribute_values"] += value_count(typ)
         return kept
 
     kinds_list = []
@@ -209,10 +236,10 @@ def _build_form_model(path, types, all_enums, predefined, rules):
         kinds_list.append({"element": kind_name, "type": kind_name,
                            "properties": properties_of(kind_name)})
     root_props = properties_of("Form")
-    removed = model_rules.get("removed_enum_values") or {}
     all_enums = _apply_removed_enums(all_enums, removed)
     return {"schema_version": 1, "source": str(path), "kinds": kinds_list,
-            "root_properties": root_props, "ignored_count": ignored_count,
+            "root_properties": root_props, "ignored_count": excluded["form"],
+            "excluded": dict(excluded),
             "predefined_children": predefined, "enums": all_enums}
 
 
