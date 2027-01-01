@@ -177,7 +177,7 @@ class Variants(unittest.TestCase):
         path = self.root / relative
         path.parent.mkdir(parents=True)
         path.write_text("<Form><Menu/><Tooltip/></Form>")
-        stalled = sample_forms.timed_out(self.root, self.model)
+        stalled = sample_forms.residual_sources(self.root, self.model)
         pairs = [(self.root / "src", self.root / "export")]
         self.pair("<Form><Menu>ok</Menu></Form>", "<Form><Menu>ok</Menu></Form>")
         coverage_variants.report(self.model, pairs, self.dst, complete=True, timed_out=stalled)
@@ -186,6 +186,13 @@ class Variants(unittest.TestCase):
         self.assertEqual(rows["Menu"]["verdict"], "written")
         self.assertEqual(rows["Tooltip"]["verdict"], "timeout")
         self.assertEqual(rows["Tooltip"]["place"], relative)
+        self.assertEqual(rows["Other"]["verdict"], "not in the source")
+
+        coverage_variants.report(self.model, pairs, self.dst, complete=True, skipped=stalled)
+        with (self.dst / "variants.csv").open(encoding="utf-8-sig") as stream:
+            rows = {r["property"]: r for r in csv.DictReader(stream, delimiter=";") if r["area"] == "form"}
+        self.assertEqual(rows["Menu"]["verdict"], "written")
+        self.assertEqual(rows["Tooltip"]["verdict"], "skipped")
         self.assertEqual(rows["Other"]["verdict"], "not in the source")
 
     def test_full_sample_counts_attributes_children_and_external_bytes(self):

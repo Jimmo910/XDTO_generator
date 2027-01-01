@@ -1,6 +1,7 @@
 """Сборка и проверка образца на Windows. Порядок запуска описан в SAMPLE.md."""
 
 import argparse
+from collections import Counter
 import csv
 import ctypes
 import gzip
@@ -147,7 +148,7 @@ def compare_exports(folder):
     return files
 
 
-def check(root, trees, refusal_path=None, full=None, timed_out=None):
+def check(root, trees, refusal_path=None, full=None, timed_out=None, skipped=None):
     with (root / "files.tsv").open("x", encoding="utf-8") as report:
         for folder in trees:
             files = compare_exports(folder)
@@ -162,7 +163,7 @@ def check(root, trees, refusal_path=None, full=None, timed_out=None):
     for export in ("native", "again"):
         pairs = [(folder / "src", folder / export) for folder in trees]
         coverage_variants.report(full, pairs, root / "check" / export, refusal_path,
-                                 complete=True, timed_out=timed_out)
+                                 complete=True, timed_out=timed_out, skipped=skipped)
     for name in ("variants.csv", "summary.md"):
         if (root / "check/native" / name).read_bytes() != (root / "check/again" / name).read_bytes():
             raise RuntimeError(f"Различаются отчёты {name}")
@@ -393,7 +394,7 @@ def prove(root, data, rows):
                 raise RuntimeError(f"Не подтвердилась проверка тела формы для {probe[0]}.{probe[1]}")
 
 
-def run_predefined(root, data, full, trees):
+def run_predefined(root, data, full, trees, retry=False):
     """Сначала проверить выделенные наборы, затем оставшиеся пары."""
     folder = root / "predefined"
     pair = databases(folder, data)
@@ -401,12 +402,19 @@ def run_predefined(root, data, full, trees):
         cycle(src.parent, pair, data)
         trees.append(src.parent)
     if (folder / "src").is_dir():
+        sources = sample_forms.residual_sources(root, full)
+        # В каркасе формы есть и другие дочерние теги.
+        pending = {key: sources[key] for key in sorted(sample_forms.stalled_pairs())}
+        if not retry:
+            print("Пропущены пары из data/sample/stalled.json (--retry-stalled для проверки):")
+            print(", ".join(f"{kind}.{name}" for _, kind, name, _ in pending))
+            return pending
         try:
             cycle(folder, pair, data)
         except subprocess.TimeoutExpired as error:
             if "import" not in error.cmd:
                 raise
-            return sample_forms.timed_out(root, full)
+            return pending
         trees.append(folder)
 
 
@@ -415,16 +423,25 @@ def main():
     parser.add_argument("dst", type=Path)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--version", default=VERSION, help="Сборка платформы")
+    parser.add_argument("--retry-stalled", action="store_true",
+                        help="Импортировать также группу пар, которые раньше не уложились в 600 с")
     args = parser.parse_args()
     try:
         profile = profile_for(args.version)
     except ValueError as error:
         parser.error(str(error))
     with versioning.use_sample(profile):
-        build(args.dst.resolve(), args.data.resolve())
+        rows = build(args.dst.resolve(), args.data.resolve(), args.retry_stalled)
+    counts = Counter(row["verdict"] for row in rows)
+    print(f"Отчёт для {args.version} — {args.dst / 'variants.csv'}")
+    if counts["not checked"] or counts["skipped"] or counts["timeout"]:
+        print(f"Проверка неполная. Без загрузки EPF и ERF — {counts['not checked']} ключей. "
+              f"Пропущено пар — {counts['skipped']}. Без ответа за 600 с в группе — {counts['timeout']}.")
+        return 1
+    return 0
 
 
-def build(root, data):
+def build(root, data, retry=False):
     platform.ibcmd(version())
     root.mkdir(parents=True)
     generate(root / "src", "all", "--include-default", "--bodies")
@@ -442,10 +459,11 @@ def build(root, data):
     cycle(root, databases(work, data), data)
     refusal_path = run_small(root, data, model)
     trees = [root, *additional_trees(root)]
-    timed_out = run_predefined(root, data, full, trees)
+    pending = run_predefined(root, data, full, trees, retry)
     if versioning.sample_profile().get("zero_config_version_suffix"):
         independent_exports(root, trees, data)
-    rows = check(root, trees, refusal_path, full, timed_out)
+    rows = check(root, trees, refusal_path, full, timed_out=pending if retry else None,
+                 skipped=None if retry else pending)
     pack(root, trees)
     # Контроли тел привязаны к основной матрице и её CF.
     from xgen import coverage_variants
@@ -453,9 +471,8 @@ def build(root, data):
     previous, *_ = coverage_variants._catalog(model, rules)
     prove(root, data, [row for row in rows if row["place"].startswith("1/Catalogs/")
                        and tuple(row[k] for k in coverage_variants.FIELDS) in previous])
-    if any(row["verdict"] == "timeout" for row in rows):
-        raise RuntimeError("Импорт предопределённых детей не завершён. См. timeout в variants.csv")
+    return rows
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

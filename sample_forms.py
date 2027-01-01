@@ -146,6 +146,13 @@ def predefined_sets(root, cases):
     return groups
 
 
+def stalled_pairs():
+    groups = json.loads((paths.DATA / "sample/stalled.json").read_text(encoding="utf-8"))
+    build = versioning.sample_profile()["platform_version"]
+    return {("form", kind, name, "") for group in (groups["common"], groups.get(build, {}))
+            for name, kinds in group.items() for kind in kinds}
+
+
 def prepare(root, model, full):
     """Разделить успешные примеры и одиночные пробы отказов до импорта."""
     refused = {(r["type"], r["property"], r["value"]): n
@@ -165,14 +172,18 @@ def prepare(root, model, full):
             raise ValueError(f"Отказы вне модели форм: {list(refused)}")
         for name, cases in groups.items():
             if name == "predefined":
-                for folder, batch in predefined_sets(root / name, cases).items():
+                batches = predefined_sets(root / name, cases)
+                residual = {("form", *key) for key, _ in batches.get(root / name, [])}
+                if residual != stalled_pairs():
+                    raise ValueError(f"Изменился список пар для повторной проверки: {sorted(residual ^ stalled_pairs())}")
+                for folder, batch in batches.items():
                     write(folder / "src", batch, full)
             else:
                 write(root / "extra" / name / "src", cases, full)
 
 
-def timed_out(root, full):
-    """Подтвердить наличие каждой пары в XML группы с тайм-аутом."""
+def residual_sources(root, full):
+    """Подтвердить наличие каждой пары в XML оставшейся группы."""
     from xgen import variant_xml
 
     result = {}

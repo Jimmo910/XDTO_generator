@@ -14,7 +14,7 @@ from .errors import XgenError
 UNDECLARED = "omitted, default not in the model"
 VERDICTS = ("written", "empty only", "default", UNDECLARED, "changed", "lost",
             "refused", "not in the source")
-EXTRA_VERDICTS = ("element missing", "not checked", "timeout")
+EXTRA_VERDICTS = ("element missing", "not checked", "skipped", "timeout")
 FIELDS = ("area", "type", "property", "value")
 
 
@@ -267,7 +267,7 @@ def _markdown(rows, excluded, version):
     return "\n".join(lines) + "\n"
 
 
-def report(model, pairs, dst: Path, refusals=None, *, complete=False, timed_out=None):
+def report(model, pairs, dst: Path, refusals=None, *, complete=False, timed_out=None, skipped=None):
     """Записать оба отчёта и вернуть счётчики и признак ошибки строгой проверки."""
     for target in (dst / "variants.csv", dst / "summary.md"):
         if target.is_symlink() or (refusals and target.exists() and target.samefile(refusals)):
@@ -283,11 +283,13 @@ def report(model, pairs, dst: Path, refusals=None, *, complete=False, timed_out=
     evidence = _observe(variants, variant_xml.observations(pairs, kinds, bodies), booleans,
                         _replacements(version))
     rows = dict(_resolve(variants, evidence, refused, declared))
-    for key, place in (timed_out or {}).items():
-        if rows[key].verdict == "not in the source":
-            rows[key] = rows[key]._replace(
-                verdict="timeout", place=place,
-                reason="Импорт группы не завершился за 600 с. Результат отдельной пары неизвестен")
+    for sources, verdict, reason in (
+        (skipped, "skipped", "Импорт группы пропущен по списку. Для проверки нужен --retry-stalled"),
+        (timed_out, "timeout", "Импорт группы не завершился за 600 с. Результат отдельной пары неизвестен"),
+    ):
+        for key, place in (sources or {}).items():
+            if rows[key].verdict == "not in the source":
+                rows[key] = rows[key]._replace(verdict=verdict, place=place, reason=reason)
     dst.mkdir(parents=True, exist_ok=True)
     with (dst / "variants.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")

@@ -183,8 +183,9 @@ class Sample(unittest.TestCase):
 
         native.side_effect = attempt
         trees = []
-        with patch("sample_forms.timed_out", return_value={"pair": "place"}) as missing:
-            self.assertEqual(sample.run_predefined(self.root, "data", "model", trees), {"pair": "place"})
+        with patch("sample_forms.residual_sources", return_value={"pair": "place"}) as missing, \
+                patch("sample_forms.stalled_pairs", return_value={"pair"}):
+            self.assertEqual(sample.run_predefined(self.root, "data", "model", trees, retry=True), {"pair": "place"})
             missing.assert_called_once_with(self.root, "model")
         self.assertEqual(trees, [panel])
         self.assertEqual([c.args[3] for c in native.call_args_list],
@@ -192,6 +193,33 @@ class Sample(unittest.TestCase):
         native.side_effect = subprocess.TimeoutExpired(["ibcmd", "export"], 600)
         with self.assertRaises(subprocess.TimeoutExpired):
             sample.run_predefined(self.root, "data", "model", [])
+
+    @patch("sample.databases")
+    @patch("sample.cycle")
+    def test_default_names_stalled_pairs_without_import(self, cycle, databases):
+        (self.root / "predefined/src").mkdir(parents=True)
+        key = ("form", "Form", "Table", "")
+        with patch("sample_forms.stalled_pairs", return_value={key}), \
+                patch("sample_forms.residual_sources", return_value={key: "source", "other": "frame"}), \
+                patch("builtins.print") as output:
+            pending = sample.run_predefined(self.root, "data", "model", [])
+        cycle.assert_not_called()
+        output.assert_called_with("Form.Table")
+        self.assertEqual(pending, {key: "source"})
+
+    @patch("sample.build")
+    def test_incomplete_exit_for_all_profiles(self, build):
+        for version, count in [("8.3.27.2214", 173), ("8.5.1.1621", 173), ("8.5.4.2145", 177)]:
+            with versioning.use_sample(sample.profile_for(version)):
+                self.assertEqual(len(sample_forms.stalled_pairs()), count)
+            for flags, result in [([], "skipped"), (["--retry-stalled"], "timeout")]:
+                build.return_value = [{"verdict": result}] * count + [{"verdict": "not checked"}]
+                with patch("sys.argv", ["sample.py", "out", "--data", "data", "--version", version, *flags]), \
+                        patch("builtins.print") as output:
+                    self.assertEqual(sample.main(), 1)
+                self.assertEqual(build.call_args.args[-1], bool(flags))
+                self.assertIn(str(count), output.call_args.args[0])
+                self.assertIn("EPF", output.call_args.args[0])
 
     def test_profile_scopes_generation_and_refusals(self):
         item = dict(kind="ExternalDataSource", name="А", eds_property="Type",
