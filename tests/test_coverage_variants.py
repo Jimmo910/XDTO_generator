@@ -117,6 +117,20 @@ class Variants(unittest.TestCase):
                          {"", "true", "false", "One", "Two"})
         self.assertNotIn("Scroll", self.model.form_model["enums"])
 
+    def test_root_bar_with_only_attributes_is_a_real_probe(self):
+        from xgen import coverage_variants
+
+        self.model.form_model["kinds"].append(dict(element="AutoCommandBar", properties=[
+            dict(name="DisplayImportance", type="Mode")]))
+        pairs = [(self.root / "src", self.root / "export")]
+        xml = '<Form><AutoCommandBar name="" id="-1" DisplayImportance="One"/></Form>'
+        self.pair(xml, xml)
+        coverage_variants.report(self.model, pairs, self.dst, complete=True)
+        with (self.dst / "variants.csv").open(encoding="utf-8-sig") as stream:
+            row, = (r for r in csv.DictReader(stream, delimiter=";")
+                    if r["type"] == "AutoCommandBar" and r["value"] == "One")
+        self.assertEqual(row["verdict"], "written")
+
     def test_timeout_requires_source_and_keeps_a_measured_result(self):
         import sample_forms
         from xgen import coverage_variants

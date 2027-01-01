@@ -234,8 +234,9 @@ def _form(node, ns, kinds, parent=(), complete=False):
         identity = ("root", "")
     elif (tag == "AutoCommandBar" and node.get("name") == "" and node.get("id") == "-1"
           and not node.get("uuid")):
-        # Пустой каркас не служит контрольным примером умолчаний.
-        if not len(node):
+        # Даже без вложенных тегов у панели бывают явные атрибуты.
+        # Обычный счётчик по-прежнему пропускает пустой каркас.
+        if not len(node) and not complete:
             return
         identity = ("auto", _path(parent))
     else:
