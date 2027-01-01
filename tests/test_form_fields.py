@@ -121,6 +121,21 @@ class Version221(unittest.TestCase):
 
 
 class Profile(unittest.TestCase):
+    def test_export_observations(self):
+        import csv
+        from xgen import paths
+
+        probe = form_model.profile()["cases"]["export_observations"][0]
+        rows = [(kind, item["property"], value, "changed", result)
+                for item in probe["changed"] for kind in item["kinds"]
+                for value, result in item["values"].items()]
+        rows.extend((item["kind"], item["property"], item["value"], "dropped", "")
+                    for item in probe["dropped"])
+        with (paths.DATA / probe["sample"]).open(encoding="utf-8") as stream:
+            self.assertCountEqual(rows, [
+                (r["type"], r["property"], r["value"], r["verdict"], r["returned"])
+                for r in csv.DictReader(stream, delimiter=";")])
+
     def test_rules_come_from_data_with_provenance(self):
         document = form_model.profile()
         self.assertTrue(document.get("source"))
@@ -255,6 +270,21 @@ class Cases(unittest.TestCase):
                           form_fields.render("Catalog", "Тест", default))
             self.assertFalse(any(c["same_as_default"]
                                  for c in form_fields.specs("InputField")))
+
+    def test_unsupported_include_default(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        from xgen import cli
+
+        for command, flags in (("pair", []), ("matrix", ["--kind", "Configuration"]),
+                               ("matrix", ["--no-forms"]), ("combine", ["--no-forms"])):
+            with self.subTest(command=command, flags=flags), redirect_stderr(StringIO()) as err, \
+                    mock.patch("xgen.commands.gen.pair", return_value=0), \
+                    mock.patch("xgen.commands.gen.matrix", return_value=0), \
+                    mock.patch("xgen.commands.gen.combine_mode", return_value=0):
+                self.assertEqual(cli.main(["gen", command, "--include-default", *flags]), 2)
+                self.assertIn("--include-default", err.getvalue())
 
     def test_matrix_and_combine_limits(self):
         import json

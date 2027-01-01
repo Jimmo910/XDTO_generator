@@ -742,6 +742,19 @@ def presence_cases(model, kind: str, base: dict,
     return cases, excluded
 
 
+def _default_profiles(cases: list[dict], profiles: dict, base_children: dict | None):
+    """Сравниваем умолчание с базой, где заданы те же связанные свойства."""
+    for case in cases:
+        if case["family"] != "property" or case["expected_status"] != "same_as_default":
+            continue
+        companions = [item for item in case["overrides"]
+                      if item["property"] != case["property"]]
+        if companions:
+            path = "b/%02d" % (len(profiles) + 1)
+            profiles[path] = {"children": base_children or None, "overrides": companions}
+            case["baseline"] = path
+
+
 def collect(model, kind: str, *, rules: dict | None = None,
             limit: int | None = None,
             all_values: bool = False, bodies: bool = False,
@@ -792,6 +805,8 @@ def collect(model, kind: str, *, rules: dict | None = None,
             model, kind, base, config_name=config_name)
         cases.extend(body_list)
         excluded.extend(body_excluded)
+    if include_default:
+        _default_profiles(cases, profiles, base_children)
     return {
         "kind": kind,
         "collection": generate.collection_of(kind),

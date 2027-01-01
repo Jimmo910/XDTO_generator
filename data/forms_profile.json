@@ -631,7 +631,8 @@
       {
         "platform_version": "8.3.27.2214",
         "xml_version": "2.20",
-        "source": "Проба ibcmd, импорт и выгрузка управляемых форм (verdicts.csv)",
+        "source": "Импорт и выгрузка управляемых форм через ibcmd. Выборка из verdicts.csv по изменённым и потерянным значениям из missing.csv.",
+        "sample": "forms_export_8.3.27.2214.csv",
         "changed": [
           {
             "kinds": ["Form", "Page", "UsualGroup"],
