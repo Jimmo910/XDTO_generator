@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 from .. import defaults, identity, languages, paths, textio, values, versioning
@@ -450,20 +451,29 @@ def _apply_case_overrides(case_dir: Path, item: dict, model,
     textio.write_xml(path, text)
 
 
+def _reset_case_directory(root: Path, item: dict) -> Path:
+    directory = root / item["name"]
+    if directory.exists():
+        shutil.rmtree(directory)
+    return directory
+
+
 def _extension_case(root: Path, item: dict, xml_version: str, model) -> dict:
     """Для проверки режима совместимости достаточно корня и основной роли."""
     from . import extensions
 
     prop = item["property"]
     value = item["described"]
-    directory = root / item["name"]
+    directory = _reset_case_directory(root, item)
     extensions.build_extension(
         directory, base_objects=[], include_own=False,
         default_run_mode=COMPATIBILITY_RUN_MODE.get(value),
         xml_version=xml_version, model=model)
     path = directory / "Configuration.xml"
-    text = values.apply_overrides(path.read_text(encoding="utf-8-sig"),
-                                  item["overrides"])
+    overrides = list(item["overrides"])
+    if prop != "Synonym":
+        overrides.append({"property": "Synonym", "value": values.local(item["marker"])})
+    text = values.apply_overrides(path.read_text(encoding="utf-8-sig"), overrides)
     textio.write_xml(path, text)
     return {"name": item["name"], "property": prop, "value": value}
 
@@ -502,10 +512,7 @@ def _build_matrix(dst, model, *, version: str | None = None,
         aliases = variants.platform_aliases(version).get("Configuration", {})
         items, extensions, excluded = _platform_items(items, root, xml_version, model, aliases)
     for item in items:
-        case_dir = root / item["name"]
-        if case_dir.exists():
-            import shutil
-            shutil.rmtree(case_dir)
+        case_dir = _reset_case_directory(root, item)
         objects = list(item.get("helpers") or [])
         options = {(kind, name): {"modules": False, "help": False}
                    for kind, name in objects}

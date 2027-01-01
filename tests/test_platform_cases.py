@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
-from xgen import generate, values
+from xgen import generate, identity, values
 from xgen.cases import configuration, eds, variants
 from xgen.commands import combine
 from xgen.model.xdto import Property
@@ -213,9 +213,32 @@ class PlatformCases(unittest.TestCase):
             path = Path(tmp) / "Catalogs" / (case["name"] + ".xml")
             self.assertEqual(ET.parse(path).findtext(".//{*}BinaryDataStorageLocationUse"), "Use")
 
+    def test_extension_replaces_previous_configuration(self):
+        prop = "ConfigurationExtensionPurpose"
+        item = dict(configuration._base_spec(), property=prop, described="Patch")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                configuration, "specs", return_value=[item]):
+            folder = Path(tmp) / item["name"]
+            stale = folder / "Languages" / "Old.xml"
+            stale.parent.mkdir(parents=True)
+            stale.touch()
+            configuration.build_matrix(tmp, Model(), version=BUILD, platform_cases=True)
+            self.assertTrue((folder / "Configuration.xml").is_file())
+            self.assertFalse(stale.exists())
+
+    def test_root_synonym_keeps_test_value(self):
+        item = dict(configuration._base_spec(), property="Synonym", helpers=[],
+                    overrides=[{"property": "Synonym", "value": values.local("Проверка")}])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                configuration, "specs", return_value=[item]):
+            configuration.build_matrix(tmp, Model(), version=BUILD, platform_cases=True)
+            root = ET.parse(Path(tmp) / item["name"] / "Configuration.xml")
+            self.assertEqual(root.findtext(".//{*}Synonym//{*}content"), "Проверка")
+
     def test_extension_has_its_own_root(self):
         prop = "KeepMappingToExtendedConfigurationObjectsByIDs"
         item = {"property": prop, "described": "false", "name": "Расширение",
+                "marker": identity.marker("Configuration", property=prop, value="false"),
                 "overrides": [{"property": prop, "value": values.text("false")}]}
         with tempfile.TemporaryDirectory() as tmp:
             configuration._extension_case(Path(tmp), item, "2.20", Model())
@@ -223,6 +246,7 @@ class PlatformCases(unittest.TestCase):
             self.assertEqual(root.findtext(".//{*}" + prop), "false")
             self.assertEqual(root.findtext(".//{*}ObjectBelonging"), "Adopted")
             self.assertIsNone(root.find(".//{*}DefaultRunMode"))
+            self.assertEqual(root.findtext(".//{*}Synonym//{*}content"), item["marker"])
 
     def test_root_groups_and_legacy_compatibility_companion(self):
         def case(key, value):

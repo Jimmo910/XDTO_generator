@@ -228,6 +228,19 @@ class Variants(unittest.TestCase):
         path.write_text(header + "md;Configuration;Mode;Three;Ошибка", encoding="utf-8")
         self.count("--refusals", str(path), code=2)
 
+    def test_strict_refusal_cannot_hide_unknown_change(self):
+        self.model.kinds = {"Configuration": [prop("Mode", "string")]}
+        self.model.form_model.update(kinds=[], root_properties=[])
+        path = self.root / "refused.csv"
+        path.write_text("area;type;property;value;message\nmd;Configuration;Mode;;Ошибка\n",
+                        encoding="utf-8")
+        self.pair(config("One"), config("").replace("<Mode></Mode>", ""))
+        self.count("--strict", "--refusals", str(path))
+        self.pair(config(""), config("Two"))
+        rows = self.count("--strict", "--refusals", str(path), code=1)
+        row = rows["md", "Configuration", "Mode", ""]
+        self.assertEqual((row["verdict"], row["changed_count"]), ("refused", "1"))
+
     def test_invalid_xml_and_missing_model_are_errors(self):
         self.pair(config("One"), "<MetaDataObject>")
         self.count(code=2)
