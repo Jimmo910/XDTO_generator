@@ -424,6 +424,20 @@ class Variants(unittest.TestCase):
         self.assertEqual(self.count("--strict", code=1)["form", "Form", "Flag", ""]["verdict"],
                          "changed")
 
+    def test_empty_automatic_bar_is_not_an_anonymous_case(self):
+        self.model.form_model["kinds"].append({
+            "element": "AutoCommandBar", "properties": [{"name": "Title", "type": "string"}]})
+        bar = '<AutoCommandBar name="" id="-1"/>'
+        xml = "<Form>" + bar + "<Title>A</Title></Form>"
+        self.pair(xml, xml)
+        rows = self.count()
+        self.assertEqual(rows["form", "Form", "Title", ""]["verdict"], "written")
+        self.assertEqual(rows["form", "AutoCommandBar", "Title", ""]["verdict"],
+                         "not in the source")
+        filled = xml.replace('/>', '><Title>B</Title></AutoCommandBar>')
+        self.pair(filled, filled)
+        self.count(code=2)
+
     def test_moved_form_element_and_anonymous_metadata(self):
         field = '<InputField name="x"><Visible>false</Visible></InputField>'
         group = '<UsualGroup name="G"><ChildItems>' + field + '</ChildItems></UsualGroup>'

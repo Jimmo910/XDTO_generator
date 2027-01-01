@@ -172,6 +172,10 @@ def _form(node, ns, kinds, parent=()):
     # Числовой id при выгрузке может измениться. Имена уникальны в форме.
     if tag == "Form" and not (node.get("name") or node.get("uuid")):
         identity = ("root", "")
+    elif (tag == "AutoCommandBar" and node.get("name") == "" and node.get("id") == "-1"
+          and not node.get("uuid") and not len(node)):
+        # Пустая панель каркаса не содержит наблюдаемых свойств.
+        return
     else:
         identity = _identity(node, node.get("name"))
     owner = parent + ((tag, identity),)
