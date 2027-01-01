@@ -155,10 +155,12 @@ def _flatten_props(types, all_enums, name, seen=None):
         form = _form_of_type(prop_type, all_enums)
         if form is None:
             continue
+        prop = {"name": prop_name, "type": prop_type or "",
+                "form": form, "default": default}
         if default is None and form == "enum" and prop_type in all_enums:
-            default = all_enums[prop_type][0]
-        result.append({"name": prop_name, "type": prop_type or "",
-                       "form": form, "default": default})
+            prop["default"] = all_enums[prop_type][0]
+            prop["inferred_default"] = True
+        result.append(prop)
         known.add(prop_name)
     return result
 
@@ -190,24 +192,27 @@ def _build_form_model(path, types, all_enums, predefined, rules):
     """Собрать итоговую модель из разобранных типов и профиля данных."""
     model_rules = rules.get("model", {})
     ignored = _ignored_props(model_rules, predefined)
+    ignored_count = 0
+
+    def properties_of(name):
+        nonlocal ignored_count
+        skip = ignored.get("*", set()) | ignored.get(name, set())
+        props = _flatten_props(types, all_enums, name)
+        kept = [prop for prop in props if prop["name"] not in skip]
+        ignored_count += len(props) - len(kept)
+        return kept
+
     kinds_list = []
     for kind_name in [item["element"] for item in document()["kinds"]]:
         if kind_name not in types:
             continue
-        skip = ignored.get("*", set()) | ignored.get(kind_name, set())
-        props = [prop for prop in _flatten_props(types, all_enums, kind_name)
-                 if prop["name"] not in skip]
         kinds_list.append({"element": kind_name, "type": kind_name,
-                           "properties": props})
-    root_props = []
-    if "Form" in types:
-        skip = ignored.get("*", set()) | ignored.get("Form", set())
-        root_props = [prop for prop in _flatten_props(types, all_enums, "Form")
-                      if prop["name"] not in skip]
+                           "properties": properties_of(kind_name)})
+    root_props = properties_of("Form")
     removed = model_rules.get("removed_enum_values") or {}
     all_enums = _apply_removed_enums(all_enums, removed)
     return {"schema_version": 1, "source": str(path), "kinds": kinds_list,
-            "root_properties": root_props,
+            "root_properties": root_props, "ignored_count": ignored_count,
             "predefined_children": predefined, "enums": all_enums}
 
 

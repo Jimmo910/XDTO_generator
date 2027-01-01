@@ -484,6 +484,24 @@ def _cmd_coverage(args) -> int:
     return 0
 
 
+def _cmd_coverage_variants(args) -> int:
+    import csv
+
+    from . import coverage_variants
+    from .model import xdto
+
+    try:
+        model = xdto.XDToModel.from_source(args.version, binary=args.bin)
+        counts = coverage_variants.report(model, args.pairs, args.dst, args.refusals)
+    except (OSError, ValueError, csv.Error) as error:
+        print("Ошибка подсчёта вариантов — %s" % error, file=sys.stderr)
+        return 2
+    print("Вариантов — %d. Отчёты в %s" % (sum(counts.values()), args.dst))
+    for verdict in coverage_variants.VERDICTS:
+        print("%s — %d" % (verdict, counts[verdict]))
+    return int(args.strict and bool(counts["lost"] or counts["not in the source"]))
+
+
 def _cmd_digest(args) -> int:
     from . import digest, generate
     from .cases import variants
@@ -767,6 +785,18 @@ def main(argv=None) -> int:
                        help="покрытие по фактическому набору (manifest.json + Ext)")
     p_cov.add_argument("--markdown", type=Path)
     p_cov.set_defaults(func=_cmd_coverage)
+
+    p_variants = sub.add_parser("coverage-variants", help="сверка вариантов с выгрузкой платформы")
+    p_variants.add_argument("--version")
+    p_variants.add_argument("--bin", type=Path)
+    p_variants.add_argument("--pair", dest="pairs", nargs=2, type=Path, action="append",
+                            required=True, metavar=("SOURCE", "EXPORT"),
+                            help="каталоги исходных XML и выгрузки, можно повторять")
+    p_variants.add_argument("--refusals", type=Path, help="CSV с отказами платформы")
+    p_variants.add_argument("--dst", type=Path, default=Path("out/coverage-variants"))
+    p_variants.add_argument("--strict", action="store_true",
+                            help="код 1 при потере варианта или отсутствии примера")
+    p_variants.set_defaults(func=_cmd_coverage_variants)
 
     p_digest = sub.add_parser(
         "digest", help="хеш матрицы в памяти и сверка с эталоном",
