@@ -2,7 +2,7 @@
   "platform_version": "8.5.4.2145",
   "xml_version": "2.22",
   "source": "XDTO и выгрузка ibcmd 8.5.4.2145. Индексы с нуля в матрице Configuration с --all-values --platform-cases.",
-  "variants": 7653,
+  "variants": 10133,
   "root_counts": [205, 21],
   "probe_omissions": true,
   "zero_config_version_suffix": true,
@@ -33,32 +33,5 @@
   "rename": {"188": {"DefaultConstantsForm": "DefaultConstantForm"}},
   "filled": [14, 16, 18, 26, 29, 31, 33, 35, 37, 39, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96, 101, 104, 115, 117, 120, 122, 124, 126, 128, 188, 191, 198, 200],
   "standalone": 42,
-  "permission": "<app:permission><app:permission>Location</app:permission><app:use>true</app:use></app:permission>",
-  "resilience": {
-    "extra_kinds": ["Language"],
-    "children": {
-      "ChartOfAccounts": ["AccountingFlag", "ExtDimensionAccountingFlag"],
-      "Task": ["AddressingAttribute"],
-      "DocumentJournal": ["Column"],
-      "Document": ["Template", "Command"],
-      "ExternalDataSource": ["Table", "Cube", "Function"],
-      "Table": ["Field"],
-      "Cube": ["DimensionTable"],
-      "IntegrationService": ["IntegrationServiceChannel"],
-      "HTTPService": ["URLTemplate"],
-      "URLTemplate": ["Method"],
-      "WebService": ["Operation"],
-      "Operation": ["Parameter"],
-      "CalculationRegister": ["Recalculation"]
-    },
-    "collections": {
-      "Table": "Tables", "Cube": "Cubes", "DimensionTable": "DimensionTables",
-      "Template": "Templates", "Recalculation": "Recalculations"
-    },
-    "roles": {
-      "IntegrationServiceChannel": [["IntegrationServiceChannelManager", "Manager"]],
-      "Recalculation": [["RecalculationRecord", "Record"], ["RecalculationManager", "Manager"], ["RecalculationRecordSet", "RecordSet"]]
-    },
-    "options": {"Template": {"templateType": "SpreadsheetDocument"}}
-  }
+  "permission": "<app:permission><app:permission>Location</app:permission><app:use>true</app:use></app:permission>"
 }

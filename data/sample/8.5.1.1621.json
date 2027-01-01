@@ -2,7 +2,7 @@
   "platform_version": "8.5.1.1621",
   "xml_version": "2.21",
   "source": "XDTO и выгрузка ibcmd 8.5.1.1621. Индексы с нуля в матрице Configuration с --all-values --platform-cases.",
-  "variants": 7239,
+  "variants": 9499,
   "root_counts": [202, 21],
   "probe_omissions": true,
   "variant_refusals": [

@@ -15,6 +15,7 @@ from pathlib import Path
 from shutil import copyfile, copytree
 
 import sample_forms
+import sample_metadata
 import sample_refusals
 from xgen import cli, paths, versioning
 from xgen.model import platform, versions
@@ -36,6 +37,7 @@ def profile_for(build):
         profile = json.loads((paths.DATA / name).read_text(encoding="utf-8"))
     if profile["platform_version"] != build or profile["xml_version"] != versions.xml_version(build):
         raise ValueError(f"Профиль не соответствует сборке {build}")
+    profile["resilience"] = json.loads((paths.DATA / "sample/adopted.json").read_text(encoding="utf-8"))["objects"]
     return profile
 
 
@@ -65,16 +67,25 @@ def native(folder, db, data, action, target=None, extension=None):
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out,
                               stderr=subprocess.STDOUT) as process:
             try:
-                if not ctypes.windll.kernel32.SetProcessAffinityMask(
-                        ctypes.c_void_p(int(process._handle)), 1):
+                mask, system = ctypes.c_size_t(), ctypes.c_size_t()
+                handle = ctypes.c_void_p(int(process._handle))
+                if not ctypes.windll.kernel32.GetProcessAffinityMask(
+                        handle, ctypes.byref(mask), ctypes.byref(system)):
+                    raise ctypes.WinError()
+                if not ctypes.windll.kernel32.SetProcessAffinityMask(handle, mask.value & -mask.value):
                     raise ctypes.WinError()
                 code = process.wait(timeout=600)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                code = "timeout"
             except BaseException:
                 process.kill()
                 raise
     with (folder / "proof.csv").open("a", encoding="utf-8", newline="") as f:
         csv.writer(f, delimiter=";").writerow(
             [action, db.name, process.pid, code, round(time.monotonic() - start, 3)])
+    if code == "timeout":
+        raise subprocess.TimeoutExpired(args, 600)
     if code:
         raise sample_refusals.NativeError(action, code, log)
 
@@ -136,7 +147,7 @@ def compare_exports(folder):
     return files
 
 
-def check(root, trees, refusal_path=None):
+def check(root, trees, refusal_path=None, full=None, timed_out=None):
     with (root / "files.tsv").open("x", encoding="utf-8") as report:
         for folder in trees:
             files = compare_exports(folder)
@@ -146,10 +157,12 @@ def check(root, trees, refusal_path=None):
                     raise RuntimeError(f"Неожиданный формат выгрузки в {folder}")
             for path, sha in sorted(files.items()):
                 print((folder.relative_to(root) / path).as_posix(), sha, sep="\t", file=report)
-    refusals = ["--refusals", refusal_path] if refusal_path else []
+    from xgen import coverage_variants
+
     for export in ("native", "again"):
-        pairs = [arg for folder in trees for arg in ("--pair", folder / "src", folder / export)]
-        run("coverage-variants", "--version", version(), "--dst", root / "check" / export, *refusals, *pairs)
+        pairs = [(folder / "src", folder / export) for folder in trees]
+        coverage_variants.report(full, pairs, root / "check" / export, refusal_path,
+                                 complete=True, timed_out=timed_out)
     for name in ("variants.csv", "summary.md"):
         if (root / "check/native" / name).read_bytes() != (root / "check/again" / name).read_bytes():
             raise RuntimeError(f"Различаются отчёты {name}")
@@ -296,6 +309,11 @@ def prepare_small(roots, root):
         sample_extensions.build(small, XDToModel.from_source(version()), profile["resilience"], len(batch))
 
 
+def additional_trees(root):
+    # Автономная конфигурация должна остаться последней среди CF.
+    return [*sorted(root.glob("extra/*")), *sorted(root.glob("small/*"))]
+
+
 def run_small(root, data, model=None):
     work = root / "small-db"
     work.mkdir()
@@ -304,7 +322,7 @@ def run_small(root, data, model=None):
                                    versioning.sample_profile().get("variant_refusals", ()))
     if model is not None:
         sample_refusals.composites(native, root, pair[0], data, model)
-    for folder in sorted((root / "small").iterdir()):
+    for folder in additional_trees(root):
         cycle(folder, pair, data, sample_refusals.extension(folder / "src"))
     return refused
 
@@ -399,16 +417,36 @@ def build(root, data):
     model = XDToModel.from_source(version())
     full = sample_forms.complete(model)
     sample_forms.prepare(root, model, full)
+    with versioning.use_model(model):
+        sample_metadata.build(root / "extra", root / "src", root / "roots", model)
+        sample_metadata.native_examples(root / "src", model)
     work = root / "main"
     work.mkdir()
     cycle(root, databases(work, data), data)
     refusal_path = run_small(root, data, model)
-    trees = [root, *sorted((root / "small").iterdir())]
+    trees = [root, *additional_trees(root)]
+    timed_out = None
+    folder = root / "predefined"
+    try:
+        cycle(folder, databases(folder, data), data)
+    except subprocess.TimeoutExpired as error:
+        if "import" not in error.cmd:
+            raise
+        timed_out = sample_forms.timed_out(root, full)
+    else:
+        trees.append(folder)
     if versioning.sample_profile().get("zero_config_version_suffix"):
         independent_exports(root, trees, data)
-    rows = check(root, trees, refusal_path)
+    rows = check(root, trees, refusal_path, full, timed_out)
     pack(root, trees)
-    prove(root, data, rows)
+    # Контроли тел привязаны к основной матрице и её CF.
+    from xgen import coverage_variants
+    rules = json.loads((paths.DATA / "coverage_variants.json").read_text(encoding="utf-8"))
+    previous, *_ = coverage_variants._catalog(model, rules)
+    prove(root, data, [row for row in rows if row["place"].startswith("1/Catalogs/")
+                       and tuple(row[k] for k in coverage_variants.FIELDS) in previous])
+    if any(row["verdict"] == "timeout" for row in rows):
+        raise RuntimeError("Импорт предопределённых детей не завершён. См. timeout в variants.csv")
 
 
 if __name__ == "__main__":

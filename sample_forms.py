@@ -77,7 +77,9 @@ def _structure(text, kind, name, prop):
     if node.find("{*}" + name) is not None:
         return text
     examples = json.loads((paths.DATA / "sample/structure.json").read_text(encoding="utf-8"))
-    if prop["type"] in examples:
+    if name in examples["properties"]:
+        child = examples["properties"][name]
+    elif prop["type"] in examples:
         child = f'<{name}>{examples[prop["type"]]}</{name}>'
     elif name in form_model.predefined_children():
         child = f'<{name} name="Вложенный" id="90"/>'
@@ -134,8 +136,25 @@ def prepare(root, model, full):
                 write(root / "refused" / str(refused.pop(key)) / "src", [(key, prop)], full)
                 continue
             group = prop["form"] if prop["form"] in ("complex", "attribute") else "simple"
+            if key[1] in full.form_model["predefined_children"]:
+                group = "predefined"
             groups.setdefault(group, []).append((key, prop))
         if refused:
             raise ValueError(f"Отказы вне модели форм: {list(refused)}")
         for name, cases in groups.items():
-            write(root / "extra" / name / "src", cases, full)
+            base = root if name == "predefined" else root / "extra"
+            write(base / name / "src", cases, full)
+
+
+def timed_out(root, full):
+    """Подтвердить наличие каждой пары в XML группы с тайм-аутом."""
+    from xgen import variant_xml
+
+    result = {}
+    kinds = {i["element"] for i in full.form_model["kinds"]}
+    names = set(full.form_model["predefined_children"])
+    for path in sorted((root / "predefined/src").glob("Catalogs/*/Forms/*/Ext/Form.xml")):
+        for (area, kind, _), (props, _) in variant_xml._read(path, kinds, {}).items():
+            for name in names.intersection(props):
+                result[area, kind, name, ""] = path.relative_to(root).as_posix()
+    return result

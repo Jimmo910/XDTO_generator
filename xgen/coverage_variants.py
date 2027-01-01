@@ -174,7 +174,7 @@ class _Row(NamedTuple):
         if self.changed_count > self.known_changes:
             return True
         return self.verdict != "refused" and (
-            self.verdict in ("lost", "empty only", "not in the source", UNDECLARED)
+            self.verdict in ("lost", "empty only", "not in the source", "timeout", UNDECLARED)
             or self.lost_count > 0 or self.undeclared_count > 0)
 
 
@@ -222,6 +222,7 @@ def _resolve(variants, evidence, refused, declared):
 
 
 def _markdown(rows, excluded, version):
+    verdicts = VERDICTS + (("timeout",) if any(r.verdict == "timeout" for r in rows.values()) else ())
     empty = sum(row.proven == "empty" for row in rows.values())
     mixed = sum(row.verdict == "written" and (row.lost_count + row.changed_count > 0)
                 for row in rows.values())
@@ -249,11 +250,11 @@ def _markdown(rows, excluded, version):
             if section == area:
                 counts[kind]["Значения" if value else "Пары"] += 1
                 counts[kind][row.verdict] += 1
-        lines += ["", "## " + title, "", "| Тип | Пары | Значения | " + " | ".join(VERDICTS) + " |",
-                  "|---|" + "---:|" * (2 + len(VERDICTS))]
+        lines += ["", "## " + title, "", "| Тип | Пары | Значения | " + " | ".join(verdicts) + " |",
+                  "|---|" + "---:|" * (2 + len(verdicts))]
         total = sum(counts.values(), Counter())
         for name, group in [*sorted(counts.items()), ("Итого", total)]:
-            numbers = [str(group[key]) for key in ("Пары", "Значения", *VERDICTS)]
+            numbers = [str(group[key]) for key in ("Пары", "Значения", *verdicts)]
             lines.append("| %s | %s |" % (name, " | ".join(numbers)))
     unknown = [key for key, row in rows.items() if key[-1] and row.undeclared_count]
     if unknown:
@@ -265,7 +266,7 @@ def _markdown(rows, excluded, version):
     return "\n".join(lines) + "\n"
 
 
-def report(model, pairs, dst: Path, refusals=None, *, complete=False):
+def report(model, pairs, dst: Path, refusals=None, *, complete=False, timed_out=None):
     """Записать оба отчёта и вернуть счётчики и признак ошибки строгой проверки."""
     for target in (dst / "variants.csv", dst / "summary.md"):
         if target.is_symlink() or (refusals and target.exists() and target.samefile(refusals)):
@@ -281,6 +282,11 @@ def report(model, pairs, dst: Path, refusals=None, *, complete=False):
     evidence = _observe(variants, variant_xml.observations(pairs, kinds, bodies), booleans,
                         _replacements(version))
     rows = dict(_resolve(variants, evidence, refused, declared))
+    for key, place in (timed_out or {}).items():
+        if rows[key].verdict == "not in the source":
+            rows[key] = rows[key]._replace(
+                verdict="timeout", place=place,
+                reason="Импорт группы не завершился за 600 с. Результат отдельной пары неизвестен")
     dst.mkdir(parents=True, exist_ok=True)
     with (dst / "variants.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")

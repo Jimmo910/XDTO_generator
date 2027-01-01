@@ -22,7 +22,8 @@ def _child(kind, owner, folder, model, rules, state):
         extendedConfigurationObject=det_uuid(kind, full),
         hasInternalInfoContent=bool(roles),
         generatedTypes=identity.generated_types(full, roles, full),
-        hasResilience=True, hasChildObjects=bool(children),
+        hasResilience=versioning.at_least(versioning.current(), extensions.load_profile()["resilienceSince"]),
+        hasChildObjects=bool(children),
         childObjects="\n".join(children),
         emptyChildObjects=not children and bool(model.child_object_order(kind)),
         hasChangeError=any(p.name == "ActionOnConfigurationExtensionChangeError"
@@ -43,12 +44,22 @@ def build(root, model, rules, start):
     kinds = extensions.matrix_kinds(xml) + rules["extra_kinds"]
     objects = [(kind, kind + "_Base") for kind in kinds]
     profile = extensions.load_profile()
-    for index, state in enumerate(extensions.resilience_variants(), start=start):
+    states = extensions.resilience_variants()
+    if not versioning.at_least(xml, profile["resilienceSince"]):
+        states = states[:1]
+    for index, state in enumerate(states, start=start):
         src = root / f"{index:02}" / "src"
         extensions.build_extension(
             src, xml_version=xml, model=model, resilience=state, base_objects=objects,
             adopted_children=profile["matrixAdoptedChildren"], include_own=False,
             include_own_children=False)
+        path = src / "Configuration.xml"
+        text = path.read_text(encoding="utf-8-sig")
+        uid = det_uuid("Configuration", "Матрица")
+        text = text.replace("<ConfigurationExtensionPurpose>",
+                            f"<ExtendedConfigurationObject>{uid}</ExtendedConfigurationObject>"
+                            "<ConfigurationExtensionPurpose>")
+        textio.write_xml(path, text)
         for kind, name in objects:
             children = rules["children"].get(kind)
             if not children:
