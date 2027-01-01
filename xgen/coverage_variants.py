@@ -6,11 +6,14 @@ import csv
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 from . import form_model, paths, variant_xml
 from .errors import XgenError
 
-VERDICTS = ("written", "empty only", "default", "changed", "lost", "refused", "not in the source")
+UNDECLARED = "omitted, default not in the model"
+VERDICTS = ("written", "empty only", "default", UNDECLARED, "changed", "lost",
+            "refused", "not in the source")
 FIELDS = ("area", "type", "property", "value")
 
 
@@ -25,6 +28,7 @@ def _catalog(model, rules):
     excluded.setdefault("form", fm.get("ignored_count", 0))
     variants = set()
     declared = {}
+    booleans = set()
 
     def add(area, kind, prop, typ, enums):
         values = ("true", "false") if typ == "boolean" else enums.get(typ, ())
@@ -37,6 +41,8 @@ def _catalog(model, rules):
             excluded["extension_values"] += len(values)
             return
         key = (area, kind, prop)
+        if typ == "boolean":
+            booleans.add(key)
         if area == "md" and typ == "ExternalProperty":
             excluded["body"] += 1
         elif area == "md" and kind + "." + prop in extra:
@@ -54,8 +60,6 @@ def _catalog(model, rules):
     for kind, props in model.kinds.items():
         for prop in props:
             add("md", kind, prop.name, prop.type_name, model.enums)
-            if prop.default is not None:
-                declared["md", kind, prop.name] = prop.default
     enums = {**model.enums, **fm["enums"]}
     kinds = {item["element"]: item["properties"] for item in fm["kinds"]}
     kinds["Form"] = fm["root_properties"]
@@ -64,7 +68,7 @@ def _catalog(model, rules):
             add("form", kind, prop["name"], prop["type"], enums)
             if prop.get("default") is not None and not prop.get("inferred_default"):
                 declared["form", kind, prop["name"]] = prop["default"]
-    return variants, excluded, set(kinds), declared
+    return variants, excluded, set(kinds), declared, booleans
 
 
 def _refusals(path, variants, version):
@@ -83,25 +87,25 @@ def _refusals(path, variants, version):
     return result
 
 
-def _observe(variants, observations):
-    # Сохраняем лучший пример, при равенстве выбираем файл по имени.
-    seen = {}
-    priority = ("written", "empty only", "changed", "omitted", "lost")
-    proven = defaultdict(set)
+def _replacements(version):
+    observations = form_model.profile().get("cases", {}).get("export_observations", ())
+    return {("form", kind, rule["property"], value): target
+            for sample in observations if version and sample["platform_version"] == version
+            for rule in sample.get("changed", ()) for kind in rule["kinds"]
+            for value, target in rule["values"].items()}
+
+
+def _observe(variants, observations, booleans, replacements):
+    # На каждый исход храним число мест и один пример, даже если совпадение уже есть.
+    seen = defaultdict(dict)
     bare = {}
-    omitted = defaultdict(set)
+    controls = defaultdict(dict)
     domains = defaultdict(set)
     for area, kind, name, value in variants:
         if value:
             domains[area, kind].add(name)
 
-    def record(key, verdict, place, reason, empty=False):
-        # Пустой тег не должен скрывать потерю непустого значения.
-        sample = (empty, priority.index(verdict), place, reason)
-        if key in variants and (key not in seen or sample < seen[key]):
-            seen[key] = sample
-
-    for area, kind, source, native, place in observations:
+    for area, kind, source, native, place, identity, missing in observations:
         if native is not None:
             for name in domains[area, kind] - source.keys() - native.keys():
                 prop = (area, kind, name)
@@ -111,66 +115,115 @@ def _observe(variants, observations):
             pair = (*prop, "")
             if pair not in variants and name not in domains[area, kind]:
                 continue
-            if native is None:
-                status, reason = "lost", "В выгрузке нет объекта или элемента"
-            else:
-                status, reason = variant_xml.compare(nodes, native.get(name))
-            if status in ("written", "empty only"):
-                proven[pair].add("empty" if status == "empty only" else "nonempty")
-            record(pair, status, place, reason, variant_xml.empty(nodes))
+            returned = native.get(name) if native is not None else None
+            if prop in booleans:
+                variant_xml.normalize_boolean(nodes)
+                variant_xml.normalize_boolean(returned or ())
             value = variant_xml.scalar(nodes)
-            if value and (*prop, value) in variants:
-                if status == "omitted":
-                    omitted[prop].add(value)
-                record((*prop, value), status, place, reason)
-    samples = {key: (priority[n], place, reason)
-               for key, (_, n, place, reason) in seen.items()}
-    return samples, proven, bare, omitted
+            key = (*prop, value) if value and (*prop, value) in variants else pair
+            if native is None:
+                status, reason = "lost", missing
+            else:
+                status, reason = variant_xml.compare(nodes, returned)
+            if status == "written" and key[-1]:
+                controls[prop][value] = min(place, controls[prop].get(value, place))
+            known = (status == "changed" and key in replacements
+                     and len(returned) == 1 and not len(nodes[0]) and not len(returned[0])
+                     and nodes[0].attrib == returned[0].attrib
+                     and returned[0].text == replacements[key])
+            result = status, variant_xml.empty(nodes), known
+            example = place, identity, reason
+            count, first = seen[key].get(result, (0, example))
+            seen[key][result] = count + 1, min(first, example)
+    return seen, controls, bare
 
 
-def _omission(key, declared, controls, omitted, bare):
+def _omission(key, declared, controls, bare):
     prop, value = key[:3], key[-1]
     reason = "Элемент вернулся без свойства. "
+    if key[0] == "md":
+        return "lost", "У объекта метаданных пропало свойство"
     if not value:
         return "lost", reason + "Нет сохранённого примера"
-    if prop in declared and declared[prop] != value:
+    if prop not in declared:
+        return UNDECLARED, reason + "В модели нет явного умолчания"
+    if declared[prop] != value:
         return "lost", reason + "В модели другое умолчание — " + declared[prop]
-    if prop not in declared and len(omitted[prop]) > 1:
-        return "lost", reason + "Пропало несколько значений, умолчание неизвестно"
     if prop not in bare:
         return "lost", reason + "Нет примера без свойства и на входе, и в выгрузке"
-    if prop not in controls:
+    other = sorted(controls[prop].keys() - {value})
+    if not other:
         return "lost", reason + "Нет другого сохранённого значения"
     reason += "Свойство отсутствует в обоих XML в %s. " % bare[prop]
-    reason += "Сохранилось значение %s в %s" % controls[prop]
+    reason += "Сохранилось значение %s в %s" % (other[0], controls[prop][other[0]])
     return "default", reason
 
 
+class _Row(NamedTuple):
+    verdict: str
+    place: str
+    reason: str
+    proven: str
+    lost_count: int
+    changed_count: int
+    known_changes: int
+    undeclared_count: int
+    first_difference: str
+
+    def fails(self):
+        return self.verdict != "refused" and (
+            self.verdict in ("lost", "empty only", "not in the source", UNDECLARED)
+            or self.lost_count > 0 or self.changed_count > self.known_changes
+            or self.undeclared_count > 0)
+
+
 def _resolve(variants, evidence, refused, declared):
-    # Контроль может встретиться позже, в том числе в другой конфигурации.
-    seen, proven, bare, omitted = evidence
-    controls = {}
-    for key in sorted(seen):
-        verdict, place, _ = seen[key]
-        if key[-1] and verdict == "written":
-            controls[key[:3]] = (key[-1], place)
+    # Контроль может встретиться позже. Учитываем результат и у значения, и у пары.
+    seen, controls, bare = evidence
+    priority = ("written", "empty only", "changed", "default", UNDECLARED, "lost")
+    best = {}
+    proven = defaultdict(set)
+    counts = defaultdict(Counter)
+    differences = {}
+    for key, outcomes in seen.items():
+        pair = (*key[:3], "")
+        for (status, empty, known), (count, (place, identity, reason)) in outcomes.items():
+            if status == "omitted":
+                status, reason = _omission(key, declared, controls, bare)
+            if status in ("written", "empty only"):
+                proven[pair].add("empty" if empty else "nonempty")
+            sample = (empty, priority.index(status), place, reason)
+            for target in {key, pair}:
+                best[target] = min(sample, best.get(target, sample))
+                counts[target][status] += count
+                if known:
+                    counts[target]["known"] += count
+                if status in ("lost", "changed", UNDECLARED):
+                    example = (status == UNDECLARED, known, place, identity, reason)
+                    differences[target] = min(example, differences.get(target, example))
     for key in sorted(variants):
-        verdict, place, reason = seen.get(
-            key, ("not in the source", "", "В исходных XML нет примера"))
-        if verdict == "omitted":
-            verdict, reason = _omission(key, declared, controls, omitted, bare)
+        verdict, place, reason = "not in the source", "", "В исходных XML нет примера"
+        if key in best:
+            _, n, place, reason = best[key]
+            verdict = priority[n]
         if key in refused and verdict in ("lost", "not in the source"):
             verdict, place, reason = refused[key]
         matches = ",".join(sorted(proven.get(key, ())))
         if matches == "empty" and verdict != "empty only":
             reason += ". Совпало только пустое значение"
-        yield (*key, verdict, place, reason, matches)
+        group = counts[key]
+        example = " ".join(differences[key][2:]) if key in differences else ""
+        yield key, _Row(verdict, place, reason, matches, group["lost"], group["changed"],
+                        group["known"], group[UNDECLARED], example)
 
 
 def _markdown(rows, excluded, version):
-    empty = sum(row[7] == "empty" for row in rows)
+    empty = sum(row.proven == "empty" for row in rows.values())
+    mixed = sum(row.verdict == "written" and (row.lost_count + row.changed_count > 0)
+                for row in rows.values())
     lines = ["# Варианты XDTO " + version, "", "Всего вариантов — %d." % len(rows),
-             "Пар, у которых совпало только пустое значение, — %d." % empty, "",
+             "Пар, у которых совпало только пустое значение, — %d." % empty,
+             "Строк written с потерями или заменами в других местах — %d." % mixed, "",
              "## Исключения", "", "| Причина | Пары | Значения |", "|---|---:|---:|"]
     for group, reason in (
         ("service", "Служебные виды"),
@@ -188,34 +241,43 @@ def _markdown(rows, excluded, version):
                  % excluded["empty"])
     for area, title in (("md", "Метаданные"), ("form", "Элементы форм")):
         counts = defaultdict(Counter)
-        for section, kind, _, value, verdict, *_ in rows:
+        for (section, kind, _, value), row in rows.items():
             if section == area:
                 counts[kind]["Значения" if value else "Пары"] += 1
-                counts[kind][verdict] += 1
+                counts[kind][row.verdict] += 1
         lines += ["", "## " + title, "", "| Тип | Пары | Значения | " + " | ".join(VERDICTS) + " |",
                   "|---|" + "---:|" * (2 + len(VERDICTS))]
         total = sum(counts.values(), Counter())
         for name, group in [*sorted(counts.items()), ("Итого", total)]:
             numbers = [str(group[key]) for key in ("Пары", "Значения", *VERDICTS)]
             lines.append("| %s | %s |" % (name, " | ".join(numbers)))
+    unknown = [key for key, row in rows.items() if key[-1] and row.undeclared_count]
+    if unknown:
+        lines += ["", "## Пропуски без явного умолчания в модели", ""]
+        lines.append("Значений с пропусками — %d. В скобках указан итог по значению." % len(unknown))
+        for key in unknown:
+            _, kind, name, value = key
+            lines.append("- `%s.%s = %s` (%s)" % (kind, name, value, rows[key].verdict))
     return "\n".join(lines) + "\n"
 
 
 def report(model, pairs, dst: Path, refusals=None):
-    """Записать оба отчёта и вернуть число вариантов по каждому вердикту."""
+    """Записать оба отчёта и вернуть счётчики и признак ошибки строгой проверки."""
     for target in (dst / "variants.csv", dst / "summary.md"):
         if target.is_symlink() or (refusals and target.exists() and target.samefile(refusals)):
             raise XgenError("Небезопасный путь отчёта %s" % target)
     rules = json.loads((paths.DATA / "coverage_variants.json").read_text(encoding="utf-8"))
-    variants, excluded, kinds, declared = _catalog(model, rules)
+    variants, excluded, kinds, declared, booleans = _catalog(model, rules)
     version = model.form_model.get("platform_version") or ""
     refused = _refusals(refusals, variants, version) if refusals else {}
-    evidence = _observe(variants, variant_xml.observations(pairs, kinds))
-    rows = list(_resolve(variants, evidence, refused, declared))
+    evidence = _observe(variants, variant_xml.observations(pairs, kinds), booleans,
+                        _replacements(version))
+    rows = dict(_resolve(variants, evidence, refused, declared))
     dst.mkdir(parents=True, exist_ok=True)
     with (dst / "variants.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
-        writer.writerow((*FIELDS, "verdict", "place", "reason", "proven", "platform_version"))
-        writer.writerows((*row, version) for row in rows)
+        writer.writerow((*FIELDS, *_Row._fields[:4], "platform_version", *_Row._fields[4:]))
+        writer.writerows((*key, *row[:4], version, *row[4:]) for key, row in rows.items())
     (dst / "summary.md").write_text(_markdown(rows, excluded, version), encoding="utf-8")
-    return Counter(row[4] for row in rows)
+    counts = Counter(row.verdict for row in rows.values())
+    return counts, any(row.fails() for row in rows.values())

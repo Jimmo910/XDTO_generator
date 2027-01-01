@@ -89,7 +89,7 @@ class Variants(unittest.TestCase):
         return index
 
     def test_exclusions_keep_values_and_separate_form_areas(self):
-        self.pair('<MetaDataObject><Form><Properties><Title/></Properties></Form>'
+        self.pair('<MetaDataObject><Form uuid="a"><Properties><Title/></Properties></Form>'
                   '</MetaDataObject>', '<Form><Title/></Form>')
         rows = self.count("--strict", code=1)
         self.assertEqual(rows["md", "Form", "Title", ""]["verdict"], "lost")
@@ -148,10 +148,11 @@ class Variants(unittest.TestCase):
                         '<UsualGroup name="c"><Mode>C</Mode></UsualGroup>')
         self.pair(controls, controls)
         key = ("form", "UsualGroup", "Mode", "B")
-        self.assertEqual(self.count()[key]["verdict"], "lost")
+        self.assertEqual(self.count()[key]["verdict"], "omitted, default not in the model")
         bare = form('<UsualGroup name="d"/>')
         self.pair(bare, bare)
-        self.assertEqual(self.count()[key]["verdict"], "default")
+        self.assertEqual(self.count()[key]["verdict"], "omitted, default not in the model")
+        self.assertIn("UsualGroup.Mode = B", (self.dst / "summary.md").read_text(encoding="utf-8"))
 
     def test_missing_element_or_file_cannot_establish_default(self):
         source = form('<InputField name="X"><Visible>true</Visible></InputField>')
@@ -170,7 +171,16 @@ class Variants(unittest.TestCase):
         key = ("md", "Configuration", "Mode", "One")
         self.assertEqual(self.count("--strict", code=1)[key]["verdict"], "lost")
         self.pair(config("One"), config("One"), "objects/one.xml")
-        self.assertEqual(self.count("--strict")[key]["place"], "3/objects/one.xml")
+        self.pair(config("One"), config("Two"))
+        rows = self.count("--strict", code=1)
+        for value in ("One", ""):
+            row = rows["md", "Configuration", "Mode", value]
+            self.assertEqual(row["verdict"], "written")
+            self.assertEqual((row["lost_count"], row["changed_count"]), ("1", "1"))
+            self.assertIn("1/sample.xml Configuration.abc", row["first_difference"])
+        self.assertEqual(rows[key]["place"], "3/objects/one.xml")
+        summary = (self.dst / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("written с потерями или заменами в других местах — 2", summary)
 
     def test_ambiguous_omissions_require_declared_default_and_control(self):
         def group(name, group, mode):
@@ -182,10 +192,11 @@ class Variants(unittest.TestCase):
         rows = self.count()
         self.assertEqual(rows["form", "UsualGroup", "Group", "Vertical"]["verdict"], "default")
         self.assertEqual(rows["form", "UsualGroup", "Group", "Auto"]["verdict"], "lost")
-        self.assertEqual(rows["form", "UsualGroup", "Mode", "A"]["verdict"], "lost")
-        # Сохранённый B не отменяет того, что на другом элементе B тоже исчез.
+        self.assertEqual(rows["form", "UsualGroup", "Mode", "A"]["verdict"],
+                         "omitted, default not in the model")
         self.pair(form(group("b", "Auto", "B")), form(group("b", "Auto", "B")))
-        self.assertEqual(self.count()["form", "UsualGroup", "Mode", "A"]["verdict"], "lost")
+        row = self.count()["form", "UsualGroup", "Mode", "B"]
+        self.assertEqual((row["verdict"], row["undeclared_count"]), ("written", "1"))
 
     def test_strict_refusals_and_incomplete_input(self):
         self.model.kinds = {"Configuration": [prop("Mode", "Mode")]}
@@ -195,7 +206,7 @@ class Variants(unittest.TestCase):
         path = self.dst / "refused.csv"
         header = "area;type;property;value;message\n"
         path.write_text(header + 'md;Configuration;Mode;Two;"Ошибка; 1"\n', encoding="utf-8")
-        rows = self.count("--strict", "--refusals", str(path))
+        rows = self.count("--strict", "--refusals", str(path), code=1)
         refused = rows["md", "Configuration", "Mode", "Two"]
         self.assertEqual((refused["verdict"], refused["reason"]), ("refused", "Ошибка; 1"))
         path.write_text(header + "md;Configuration;Mode;Three;Ошибка", encoding="utf-8")
@@ -220,7 +231,6 @@ class Variants(unittest.TestCase):
             "List": ("<A/><B/>", "<B/><A/>"),
             "Text": (" val ", "val"),
             "Mixed": ("a<X/> b", "a<X/>b"),
-            "Space": (" ", ""),
             "Ref": ('<Item xmlns="urn:a"/>', '<Item xmlns="urn:b"/>'),
             "Visibility": ("<Common>true</Common><Role/>", "<Common>true</Common>"),
         }
@@ -248,7 +258,7 @@ class Variants(unittest.TestCase):
         self.assertEqual((row["verdict"], row["proven"]), ("lost", "empty"))
         self.pair('<Form><Title a="1" b="2">\n <X>ab\r\nc</X>\n</Title></Form>',
                   '<Form><Title b="2" a="1"><X>ab\nc</X></Title></Form>')
-        row = self.count("--strict")[key]
+        row = self.count("--strict", code=1)[key]
         self.assertEqual((row["verdict"], row["proven"], row["place"]),
                          ("written", "empty,nonempty", "4/sample.xml"))
 
@@ -310,3 +320,118 @@ class Variants(unittest.TestCase):
         self.pair(blank, blank)
         self.pair(config("true"), config("true"))
         self.assertEqual(self.count()["md", "Configuration", "Mode", "false"]["verdict"], "lost")
+        self.pair(config("true"), blank)
+        self.pair(config("false"), config("false"))
+        row = self.count()["md", "Configuration", "Mode", "true"]
+        self.assertEqual((row["verdict"], row["lost_count"]), ("written", "1"))
+
+    def only_root(self, name, typ="string"):
+        self.model.kinds = {}
+        self.model.form_model.update(kinds=[], root_properties=[{"name": name, "type": typ}])
+
+    def test_strict_only_allows_exact_build_and_replacement(self):
+        self.only_root("Mode", "Mode")
+        rule = {"kinds": ["Form"], "property": "Mode", "values": {"One": "Two"}}
+        observations = [{"platform_version": "8.3.27.2214", "changed": [rule]}]
+        first, second = "<Form><Mode>One</Mode></Form>", "<Form><Mode>Two</Mode></Form>"
+        self.pair(first, second)
+        self.pair(second, second)
+        key = ("form", "Form", "Mode", "One")
+        with patch.dict(form_model.profile()["cases"], export_observations=observations):
+            row = self.count("--strict")[key]
+            self.assertEqual((row["verdict"], row["known_changes"]), ("changed", "1"))
+            self.model.form_model["platform_version"] = "8.3.27.1"
+            self.assertEqual(self.count("--strict", code=1)[key]["known_changes"], "0")
+            self.model.form_model["platform_version"] = "8.3.27.2214"
+            self.pair(first, first)
+            self.pair(first, "<Form><Mode/></Form>")
+            row = self.count("--strict", code=1)[key]
+            self.assertEqual((row["verdict"], row["known_changes"], row["changed_count"]),
+                             ("written", "1", "2"))
+            self.assertIn("4/sample.xml", row["first_difference"])
+
+    def test_strict_single_property_and_missing_model_default(self):
+        self.only_root("Mode", "Mode")
+        first, second = "<Form><Mode>One</Mode></Form>", "<Form><Mode>Two</Mode></Form>"
+        self.pair(first, "<Form/>")
+        self.pair(second, second)
+        self.pair("<Form/>", "<Form/>")
+        row = self.count("--strict", code=1)["form", "Form", "Mode", "One"]
+        self.assertEqual(row["verdict"], "omitted, default not in the model")
+
+    def test_missing_metadata_property_even_with_controls(self):
+        blank = config("").replace("<Mode></Mode>", "")
+        self.pair(config("One"), blank)
+        self.pair(blank, blank)
+        self.pair(config("Two"), config("Two"))
+        rows = self.count()
+        self.assertEqual(rows["md", "Configuration", "Mode", "One"]["verdict"], "lost")
+        self.assertEqual(rows["md", "Configuration", "Mode", ""]["lost_count"], "1")
+
+    def test_empty_shells(self):
+        self.only_root("Title")
+        for title in ('<Title xsi:nil="true"/>', '<Title xsi:type="xs:string"/>',
+                      '<Title formatted="false"/>', '<Title><v8:Type/></Title>',
+                      '<Title><v8:item><v8:lang>ru</v8:lang><v8:content/></v8:item></Title>',
+                      '<Title>  \n </Title>'):
+            xml = ('<Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+                   'xmlns:v8="http://v8.1c.ru/8.1/data/core">' + title + '</Form>')
+            self.pair(xml, xml)
+        self.pair("<Form><Title> </Title></Form>", "<Form><Title/></Form>")
+        row = self.count("--strict", code=1)["form", "Form", "Title", ""]
+        self.assertEqual((row["verdict"], row["proven"], row["changed_count"]),
+                         ("empty only", "empty", "0"))
+
+    def test_qname_scope_and_prefix_in_text_and_attribute(self):
+        def xml(prefix, uri):
+            return ('<Form xmlns:v8="http://v8.1c.ru/8.1/data/core" '
+                    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:a="urn:base">'
+                    f'<Title xmlns:{prefix}="{uri}"><v8:Type>{prefix}:X</v8:Type>'
+                    f'<v8:TypeSet>{prefix}:Y</v8:TypeSet></Title>'
+                    f'<Mode xmlns:{prefix}="{uri}" xsi:type="{prefix}:Mode">One</Mode>'
+                    '<Ref><v8:Type>a:Z</v8:Type></Ref></Form>')
+        self.model.form_model["root_properties"] += [
+            {"name": "Mode", "type": "Mode"}, {"name": "Ref", "type": "string"}]
+        self.pair(xml("a", "urn:one"), xml("b", "urn:one"))
+        self.pair(xml("a", "urn:one"), xml("a", "urn:two"))
+        rows = self.count()
+        for name, value in (("Title", ""), ("Mode", "One")):
+            row = rows["form", "Form", name, value]
+            self.assertEqual((row["verdict"], row["changed_count"]), ("written", "1"))
+            self.assertIn("2/sample.xml", row["first_difference"])
+        self.assertEqual(rows["form", "Form", "Ref", ""]["changed_count"], "0")
+
+    def test_languages_can_move_but_not_disappear(self):
+        self.only_root("Title")
+        def xml(*languages):
+            items = "".join(f"<v8:item><v8:lang>{v}</v8:lang><v8:content>{v}</v8:content>"
+                            "</v8:item>" for v in languages)
+            return f'<Form xmlns:v8="http://v8.1c.ru/8.1/data/core"><Title>{items}</Title></Form>'
+        self.pair(xml("en", "ru"), xml("ru", "en"))
+        self.count("--strict")
+        self.pair(xml("en", "ru"), xml("ru"))
+        row = self.count("--strict", code=1)["form", "Form", "Title", ""]
+        self.assertEqual((row["verdict"], row["changed_count"]), ("written", "1"))
+
+    def test_boolean_spellings_only_for_booleans(self):
+        self.only_root("Flag", "boolean")
+        self.pair("<Form><Flag>1</Flag></Form>", "<Form><Flag>true</Flag></Form>")
+        self.pair("<Form><Flag>false</Flag></Form>", "<Form><Flag>0</Flag></Form>")
+        rows = self.count("--strict")
+        for value in ("true", "false", ""):
+            self.assertEqual(rows["form", "Form", "Flag", value]["verdict"], "written")
+        self.only_root("Flag")
+        self.assertEqual(self.count("--strict", code=1)["form", "Form", "Flag", ""]["verdict"],
+                         "changed")
+
+    def test_moved_form_element_and_anonymous_metadata(self):
+        field = '<InputField name="x"><Visible>false</Visible></InputField>'
+        group = '<UsualGroup name="G"><ChildItems>' + field + '</ChildItems></UsualGroup>'
+        self.pair(form(group), form(group.replace('"G"', '"H"')))
+        row = self.count()["form", "InputField", "Visible", "false"]
+        self.assertEqual(row["verdict"], "lost")
+        self.assertIn("UsualGroup.G", row["reason"])
+        self.assertIn("UsualGroup.H", row["reason"])
+        anonymous = config("One").replace('uuid="abc"', '')
+        self.pair(anonymous, anonymous)
+        self.count(code=2)
