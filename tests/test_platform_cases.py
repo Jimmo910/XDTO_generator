@@ -12,11 +12,16 @@ from xgen.commands import combine
 from xgen.model.xdto import Property
 
 
+BUILD = "8.3.27.2214"
+OTHER = "8.3.27.2215"
+
+
 class Model:
     def properties(self, kind):
         props = {
             "CommonModule": ("Client", "boolean"),
             "Command": ("ModifiesData", "boolean"),
+            "Method": ("Handler", "string"),
             "Attribute": ("BinaryDataStorageLocationUse", "BinaryDataStorageLocationUse"),
             "Template": ("TemplateType", "TemplateType"),
             "CommonTemplate": ("TemplateType", "TemplateType"),
@@ -28,7 +33,8 @@ class Model:
                 "BinaryDataStorageLocationUse": ["Use", "DontUse"]}.get(name, [])
 
     def child_object_order(self, kind):
-        return {"Configuration": ["Language", "Catalog", "Document", "Role"],
+        return {"Configuration": ["Language", "Catalog", "Document", "Role",
+                                  "CommonModule", "ExternalDataSource", "HTTPService"],
                 "Catalog": ["Command", "Attribute", "Template"],
                 "Document": ["Command"]}.get(kind, [])
 
@@ -52,20 +58,103 @@ class PlatformCases(unittest.TestCase):
         self.assertEqual(len(set(scoped.values())), 4)
         self.assertEqual(legacy, commands(variants.load_rules()))
 
+    @patch("xgen.commands.combine.helpers.specs", return_value=[])
+    def test_only_repeated_child_ids_change_in_selected_matrix(self, _helpers):
+        def ids(kinds, enabled, limit=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                combine.build(tmp, model=Model(), kinds=kinds, with_forms=False,
+                              platform_cases=enabled, version=BUILD, limit=limit)
+                return {(p.parent.name, p.name, child.tag): child.get("uuid")
+                        for p in Path(tmp).glob("*/*.xml")
+                        for child in ET.parse(p).iter()
+                        if child.tag.split("}")[-1] in {"Command", "URLTemplate", "Method"}
+                        and child.get("uuid")}
+
+        single = ["Catalog"]
+        self.assertEqual(ids(single, False), ids(single, True))
+        service = ["HTTPService"]
+        self.assertEqual(len(ids(service, True, 1)), 2)
+        self.assertEqual(ids(service, False, 1), ids(service, True, 1))
+        selected = ["Catalog", "Document", "HTTPService"]
+        before, after = ids(selected, False), ids(selected, True)
+        self.assertEqual(before.keys(), after.keys())
+        self.assertEqual(len(after), len(set(after.values())))
+        self.assertEqual(after, ids(selected[::-1], True))
+        for key, uid in before.items():
+            self.assertEqual(uid == after[key], list(before.values()).count(uid) == 1)
+
+    @patch("xgen.commands.combine.helpers.specs", return_value=[])
+    def test_build_specific_rules(self, _helpers):
+        item = dict(kind="ExternalDataSource", name="Источник", eds_property="Type",
+                    eds_target="Field", property="Table.Field.Type",
+                    value={"inner": values.fragment("composite_type", catalog="А", document="Б")})
+        for version in (BUILD, OTHER, None):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                doc = combine.build(tmp, model=Model(), kinds=["CommonModule"],
+                                    version=version, with_forms=False, platform_cases=True)
+                clients = [e for e in doc["entries"] if e["property"] == "Client"]
+                with patch.object(generate, "matrix", return_value=[(item, "<root/>")]):
+                    doc = combine.build(tmp, model=Model(), kinds=["ExternalDataSource"],
+                                        version=version, with_forms=False, platform_cases=True)
+                path = Path(tmp) / "ExternalDataSources" / "Источник.xml"
+                self.assertEqual(path.exists(), version != BUILD)
+                self.assertEqual(doc["metadata"], int(version != BUILD))
+                self.assertEqual(len(doc["excluded"]), int(version == BUILD))
+                self.assertEqual(len(clients), 2 if version == BUILD else 0)
+
+    @patch.object(configuration, "ALL_HELPERS", ())
+    def test_root_missing_slots_are_excluded(self):
+        prop = "DefaultConstantForm"
+
+        class Root(Model):
+            def properties(self, kind):
+                if kind == "Configuration":
+                    return [Property(prop, "MDObjectRef", "xr", False, False, None, 1)]
+                return []
+
+        def build(enabled):
+            with tempfile.TemporaryDirectory() as tmp:
+                doc = configuration.build_matrix(tmp, Root(), version=BUILD, bodies=False,
+                                                 limit=None, platform_cases=enabled)
+                self.assertEqual({p.name for p in Path(tmp).iterdir() if p.is_dir()},
+                                 {c["name"] for c in doc["cases"]})
+                return doc
+
+        legacy = build(False)
+        self.assertEqual(legacy["objects"], 4)
+        self.assertNotIn("excluded", legacy)
+        doc = build(True)
+        self.assertEqual(doc["objects"], 1)
+        self.assertEqual(doc["cases"], legacy["cases"][:1])
+        self.assertEqual([(c["property"], c["value"]) for c in doc["excluded"]],
+                         [(prop, c["value"]) for c in legacy["cases"][1:]])
+        self.assertTrue(all(c["reason"] for c in doc["excluded"]))
+
+    def test_root_alias_requires_matching_build(self):
+        prop = "SynchronousExtensionAndAddInCallUseMode"
+        item = dict(configuration._base_spec(), property=prop, described="Use", helpers=[],
+                    overrides=[{"property": prop, "value": values.text("Use")}])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                configuration, "specs", return_value=[item]):
+            doc = configuration.build_matrix(tmp, Model(), version=OTHER, platform_cases=True)
+            self.assertEqual(doc["cases"], [])
+            self.assertEqual([e["property"] for e in doc["excluded"]], [prop])
+
     def test_only_external_fields_refuse_composite_types(self):
         item = dict(kind="ExternalDataSource", name="Источник", eds_property="Type",
                     value={"inner": values.fragment("composite_type", catalog="А", document="Б")})
         for prop in ("Table.Field.Type", "Cube.DimensionTable.Field.Type"):
-            record = eds.refusal(dict(item, property=prop))
-            self.assertEqual(record["platform_version"], "8.3.27.2214")
+            record = eds.refusal(dict(item, property=prop), BUILD)
+            self.assertEqual(record["platform_version"], BUILD)
+            self.assertIsNone(eds.refusal(dict(item, property=prop), OTHER))
             self.assertEqual(record["value"], item["value"]["inner"])
         for prop in ("Cube.Resource.Type", "Function.Type"):
-            self.assertIsNone(eds.refusal(dict(item, property=prop)))
+            self.assertIsNone(eds.refusal(dict(item, property=prop), BUILD))
         self.assertIsNone(eds.refusal(dict(item, property="Table.Field.Type",
-                                           value={"inner": values.fragment("string_type")})))
+                                           value={"inner": values.fragment("string_type")}), BUILD))
 
     def test_alias_and_available_template_types(self):
-        rules = variants.platform_rules(Model())
+        rules = variants.platform_rules(Model(), BUILD)
         cases = generate.matrix(Model(), "CommonModule", "Base", rules=rules)
         xml = [ET.fromstring(t) for s, t in cases if s["property"] == "Client"]
         self.assertEqual({e.findtext(".//{*}Client") for e in xml}, {"true", "false"})
@@ -147,7 +236,7 @@ class PlatformCases(unittest.TestCase):
         items = [case(mode, "Version8_1"), case(storage, "DontUse"), case(legacy, "Use")]
         with tempfile.TemporaryDirectory() as tmp, patch.object(
                 configuration, "specs", return_value=items):
-            doc = configuration.build_matrix(tmp, Model(), platform_cases=True)
+            doc = configuration.build_matrix(tmp, Model(), version=BUILD, platform_cases=True)
             self.assertEqual([c["property"] for c in doc["extensions"]], [mode])
             self.assertEqual([c["property"] for c in doc["cases"]], [storage, legacy])
             for key, value in ((mode, "Version8_1"), (storage, "DontUse"), (legacy, "Use")):

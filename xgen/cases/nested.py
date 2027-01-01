@@ -202,7 +202,9 @@ def nested_chain_render(parent_kind: str, parent_name: str, spec: dict,
                              child_kind, child)
     if rules.get("platformCases"):
         for kind, data in ((chain["parent"], parent), (child_kind, child)):
+            original = data["uuid"]
             data["uuid"] = det_uuid(kind, parent_name, data["name"])
+            spec.setdefault("child_uuids", {})[original] = data["uuid"]
     text = generate.render_object(parent_kind, parent_name,
                                   children={chain["key"]: [parent]})
     for override in spec.get("overrides") or []:

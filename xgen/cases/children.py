@@ -175,7 +175,9 @@ def render(parent_kind: str, parent_name: str, spec: dict,
                                parent_name)
     # В общей матрице один маркер ребёнка встречается у разных владельцев.
     # Для них сохраняем UUID из child_data, который учитывает владельца.
-    if not scoped:
+    if scoped and spec["child_kind"] in children.INLINE:
+        spec["child_uuids"] = {spec["uuid"]: data["uuid"]}
+    else:
         data["uuid"] = spec["uuid"]
     if spec.get("child_standard"):
         data["standardAttributes"] = [spec["child_standard"]]
