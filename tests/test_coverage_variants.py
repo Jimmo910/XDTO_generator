@@ -243,6 +243,29 @@ class Variants(unittest.TestCase):
         self.assertEqual(rows["Attribute", "ObjectBelonging", "One"], "not in the source")
         self.assertEqual(rows["CommonModule", "Client", ""], "not in the source")
 
+    def test_external_companions_are_compared_by_name_and_content(self):
+        for name in ("Template", "Form"):
+            self.model.kinds["Configuration"].append(prop(name, "ExternalProperty"))
+        for expected, pages in (("written", {"ru": "R", "en": "E"}),
+                                ("changed", {"en": "E"}),
+                                ("changed", {"en": "E", "ru": "X"}),
+                                ("changed", {"en": "E", "uk": "R"})):
+            with self.subTest(pages=pages):
+                for side, languages in (("src", {"en": "E", "ru": "R"}), ("export", pages)):
+                    ext = self.root / side / "sample/Ext"
+                    for name in ("Help", "Template", "Form"):
+                        (ext / name).mkdir(parents=True)
+                        (ext / (name + ".xml")).write_text("<Body/>")
+                    for lang, text in languages.items():
+                        (ext / "Help" / (lang + ".html")).write_text(text)
+                    (ext / "Template/ru.html").write_text(side)
+                    if side == "src":
+                        (ext / "Form/Module.bsl").write_text("test")
+                rows = self.complete_rows(config("One"), config("One"))
+                self.assertEqual(rows["Configuration", "Help", ""]["verdict"], expected)
+                for name in ("Template", "Form"):
+                    self.assertEqual(rows["Configuration", name, ""]["verdict"], "changed")
+
     def test_repeated_values_keep_the_full_sequence_for_comparison(self):
         def field(*values):
             tags = "".join(f"<Visible>{value}</Visible>" for value in values)

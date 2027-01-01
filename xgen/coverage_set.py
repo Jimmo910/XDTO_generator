@@ -67,6 +67,15 @@ PROPERTY_FILES = {
 }
 
 
+# Состав этих файлов зависит от языков, типа макета и наличия модуля.
+# При сравнении выгрузок учитываем их вместе с основным файлом.
+COMPANIONS = {
+    "Ext/Help.xml": "Ext/Help/*.html",
+    "Ext/Template.xml": "Ext/Template/*.html",
+    "Ext/Form.xml": "Ext/Form/Module.bsl",
+}
+
+
 def collections() -> dict[str, str]:
     path = paths.DATA / "kinds" / "collections.json"
     return json.loads(path.read_text(encoding="utf-8"))["collections"]

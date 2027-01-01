@@ -180,7 +180,7 @@ def _standard(node, parent):
 
 def _external(folder, names, props):
     """Сопоставить одноимённые внешние файлы по пути и SHA-256."""
-    from .coverage_set import _expected_groups
+    from .coverage_set import COMPANIONS, _expected_groups
 
     if not names or not (folder / "Ext").is_dir():
         return
@@ -189,6 +189,9 @@ def _external(folder, names, props):
             files = [folder / path for path in group]
             if not all(p.is_file() for p in files):
                 continue
+            pattern = COMPANIONS.get(group[0])
+            if pattern:
+                files.extend(sorted(p for p in folder.glob(pattern) if p.is_file()))
             for path in files:
                 item = ET.Element(name, path=path.relative_to(folder).as_posix())
                 item.text = hashlib.sha256(path.read_bytes()).hexdigest()
