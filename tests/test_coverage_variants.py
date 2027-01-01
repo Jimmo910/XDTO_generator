@@ -88,6 +88,57 @@ class Variants(unittest.TestCase):
         self.assertEqual(len(index), len(rows))
         return index
 
+    def test_full_model_follows_child_items_and_inherits_domains(self):
+        import sample_forms
+        from xgen import coverage_variants
+
+        data = """<model xmlns="http://v8.1c.ru/8.1/xdto">
+          <package targetNamespace="http://v8.1c.ru/8.3/xcf/logform">
+            <valueType name="Scroll" memberTypes="{other}Mode {xs}boolean"/>
+            <objectType name="ChildItems"><property name="Panel" type="lf:NewPanel"/></objectType>
+            <objectType name="PredefinedChildItems"><property name="Menu" type="lf:Menu"/></objectType>
+            <objectType name="NewPanel" base="lf:PredefinedChildItems">
+              <property name="Direction" type="other:Direction" form="Attribute"/>
+              <property name="Scroll" type="lf:Scroll"/>
+            </objectType>
+            <objectType name="Form"><property name="ChildItems" type="lf:ChildItems"/></objectType>
+          </package></model>"""
+        external = XDToModel({"Direction": ["Left", "Right"]}, {}, set(), [])
+        with patch("sample_forms.platform.find"), patch.object(
+                form_model, "_read_form_xdto", return_value=(None, data)), patch.object(
+                XDToModel, "from_platform_bin", return_value=external):
+            full = sample_forms.complete(self.model)
+        keys, _, kinds, *_ = coverage_variants._catalog(full, {}, complete=True)
+        self.assertEqual(kinds, {"Form", "NewPanel"})
+        self.assertIn(("form", "Form", "ChildItems", ""), keys)
+        self.assertIn(("form", "NewPanel", "Direction", "Left"), keys)
+        self.assertIn(("form", "NewPanel", "Menu", ""), keys)
+        self.assertEqual({key[-1] for key in keys if key[2] == "Scroll"},
+                         {"", "true", "false", "One", "Two"})
+        self.assertNotIn("Scroll", self.model.form_model["enums"])
+
+    def test_timeout_requires_source_and_keeps_a_measured_result(self):
+        import sample_forms
+        from xgen import coverage_variants
+
+        self.model.form_model["predefined_children"] = ["Menu", "Tooltip", "Other"]
+        self.model.form_model["root_properties"].extend(
+            dict(name=n, type=n) for n in self.model.form_model["predefined_children"])
+        relative = "predefined/src/Catalogs/A/Forms/F/Ext/Form.xml"
+        path = self.root / relative
+        path.parent.mkdir(parents=True)
+        path.write_text("<Form><Menu/><Tooltip/></Form>")
+        stalled = sample_forms.timed_out(self.root, self.model)
+        pairs = [(self.root / "src", self.root / "export")]
+        self.pair("<Form><Menu>ok</Menu></Form>", "<Form><Menu>ok</Menu></Form>")
+        coverage_variants.report(self.model, pairs, self.dst, complete=True, timed_out=stalled)
+        with (self.dst / "variants.csv").open(encoding="utf-8-sig") as stream:
+            rows = {r["property"]: r for r in csv.DictReader(stream, delimiter=";") if r["area"] == "form"}
+        self.assertEqual(rows["Menu"]["verdict"], "written")
+        self.assertEqual(rows["Tooltip"]["verdict"], "timeout")
+        self.assertEqual(rows["Tooltip"]["place"], relative)
+        self.assertEqual(rows["Other"]["verdict"], "not in the source")
+
     def test_full_sample_counts_attributes_children_and_external_bytes(self):
         from xgen import coverage_variants
 
