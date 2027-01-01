@@ -121,6 +121,22 @@ class Sample(unittest.TestCase):
         with versioning.use("2.21"):
             self.assertTrue(form_fields._skipped_value("InputField", "QuickChoice", "auto"))
 
+    def test_only_isolated_form_value_is_refused(self):
+        from xgen.coverage_variants import _refusals
+
+        build = "8.5.1.1621"
+        key = ("form", "Table", "RowActionsShowType", "ShowAlways")
+        with versioning.use_sample(sample.profile_for(build)):
+            self.assertTrue(form_fields._skipped_value(*key[1:]))
+            self.assertFalse(form_fields._skipped_value("Table", key[2], "Auto"))
+            option, path = sample.refusal_args(self.root)
+        self.assertEqual(option, "--refusals")
+        outcome, _, message = _refusals(path, {key}, build)[key]
+        self.assertEqual(outcome, "refused")
+        self.assertIn(key[2], message)
+        self.assertEqual(_refusals(path, {key}, sample.VERSION), {})
+        self.assertEqual(sample.refusal_args(self.root), [])
+
     def test_unknown_build_never_runs_platform(self):
         with patch("sys.argv", ["sample.py", str(self.root), "--data", "data",
                                "--version", "8.5.1.1622"]), patch("sample.build") as build, \

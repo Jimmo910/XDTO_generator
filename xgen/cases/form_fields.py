@@ -25,8 +25,10 @@ def _observations() -> dict:
 
 
 def _skipped_value(kind: str, prop: str, value: str) -> bool:
-    if versioning.sample_profile().get("probe_omissions"):
-        return False
+    sample = versioning.sample_profile()
+    if sample.get("probe_omissions"):
+        return any((kind, prop, value) == (r["type"], r["property"], r["value"])
+                   for r in sample.get("form_refusals", ()))
     current = versioning.current()
     rules = form_model.profile().get("cases") or {}
     for item in rules.get("absent_values") or []:

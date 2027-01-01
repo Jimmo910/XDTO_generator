@@ -5,6 +5,10 @@
   "variants": 7239,
   "root_counts": [202, 21],
   "probe_omissions": true,
+  "form_refusals": [
+    {"type": "Table", "property": "RowActionsShowType", "value": "ShowAlways",
+     "message": "Несоответствие свойства и элемента данных XDTO: Свойство: 'RowActionsShowType'"}
+  ],
   "aliases": {
     "CommonModule": {"Client": "ClientOrdinaryApplication"},
     "Configuration": {"SynchronousExtensionAndAddInCallUseMode": "SynchronousPlatformExtensionAndAddInCallUseMode"}

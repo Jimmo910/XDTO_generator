@@ -97,6 +97,20 @@ def digest(folder):
             for p in folder.rglob("*") if p.is_file()}
 
 
+def refusal_args(root):
+    rows = versioning.sample_profile().get("form_refusals", [])
+    if not rows:
+        return []
+    path = root / "refusals.csv"
+    with path.open("x", encoding="utf-8-sig", newline="") as out:
+        writer = csv.DictWriter(out, ["platform_version", "area", "type", "property", "value", "message"],
+                                delimiter=";")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(dict(row, platform_version=version(), area="form"))
+    return ["--refusals", path]
+
+
 def check(root, trees):
     with (root / "files.tsv").open("x", encoding="utf-8") as report:
         for folder in trees:
@@ -109,9 +123,10 @@ def check(root, trees):
                     raise RuntimeError(f"Неожиданный формат выгрузки в {folder}")
             for path, sha in sorted(files.items()):
                 print((folder.relative_to(root) / path).as_posix(), sha, sep="\t", file=report)
+    refusals = refusal_args(root)
     for export in ("native", "again"):
         pairs = [arg for folder in trees for arg in ("--pair", folder / "src", folder / export)]
-        run("coverage-variants", "--version", version(), "--dst", root / "check" / export, *pairs)
+        run("coverage-variants", "--version", version(), "--dst", root / "check" / export, *refusals, *pairs)
     for name in ("variants.csv", "summary.md"):
         if (root / "check/native" / name).read_bytes() != (root / "check/again" / name).read_bytes():
             raise RuntimeError(f"Различаются отчёты {name}")
