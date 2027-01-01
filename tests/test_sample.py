@@ -1,6 +1,7 @@
 """Проверки сценария сборки без запуска платформы."""
 
 import json
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import sample
+import sample_forms
 import sample_refusals
 from xgen import values, versioning
 from xgen.cases import eds, form_fields, variants
@@ -141,6 +143,44 @@ class Sample(unittest.TestCase):
         self.assertEqual(calls[2][4], self.root / "sample.cfe")
         self.assertEqual(calls[3][4], calls[2][4])
         self.assertTrue(all(c[5] == "Дополнение" for c in calls))
+
+    def test_predefined_sets_keep_every_input_once(self):
+        cases = [(("Form", "RowActionsPanel", ""), {}),
+                 (("PDFDocumentField", "Table", ""), {}),
+                 (("Form", "Table", ""), {})]
+        profile = sample.profile_for("8.5.4.2145")
+        profile["separate_children"] = {"Table": ["PDFDocumentField"]}
+        with versioning.use_sample(profile):
+            batches = sample_forms.predefined_sets(self.root, cases)
+            self.assertEqual(batches, {self.root / "panels": cases[:1],
+                                       self.root / "PDFDocumentField.Table": cases[1:2],
+                                       self.root: cases[2:]})
+            with self.assertRaisesRegex(ValueError, "PDFDocumentField"):
+                sample_forms.predefined_sets(self.root, cases[2:])
+
+    @patch("sample.databases", return_value=("first", "second"))
+    @patch("sample.native")
+    def test_timeout_preserves_completed_child_cycle(self, native, databases):
+        folder = self.root / "predefined"
+        panel = folder / "panels"
+        for path in (folder, panel):
+            (path / "src").mkdir(parents=True)
+
+        def attempt(path, db, data, action, target, ext):
+            if path == folder:
+                raise subprocess.TimeoutExpired(["ibcmd", action], 600)
+
+        native.side_effect = attempt
+        trees = []
+        with patch("sample_forms.timed_out", return_value={"pair": "place"}) as missing:
+            self.assertEqual(sample.run_predefined(self.root, "data", "model", trees), {"pair": "place"})
+            missing.assert_called_once_with(self.root, "model")
+        self.assertEqual(trees, [panel])
+        self.assertEqual([c.args[3] for c in native.call_args_list],
+                         ["import", "export", "save", "load", "export", "import"])
+        native.side_effect = subprocess.TimeoutExpired(["ibcmd", "export"], 600)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            sample.run_predefined(self.root, "data", "model", [])
 
     def test_profile_scopes_generation_and_refusals(self):
         item = dict(kind="ExternalDataSource", name="А", eds_property="Type",

@@ -124,6 +124,28 @@ def write(src, cases, model):
         objects.append(("Catalog", parent))
     combine._configuration(src, objects, model, versioning.current())
 
+
+def predefined_sets(root, cases):
+    """Профиль задаёт состав проб, результат каждой пробы даёт только импорт."""
+    profile = versioning.sample_profile()
+    panels = profile.get("panel_properties", ())
+    separate = {(kind, name) for name, kinds in profile.get("separate_children", {}).items()
+                for kind in kinds}
+    groups = {}
+    for case in cases:
+        (kind, name, _), _prop = case
+        folder = root
+        if name in panels:
+            folder = root / "panels"
+        elif (kind, name) in separate:
+            separate.remove((kind, name))
+            folder = root / f"{kind}.{name}"
+        groups.setdefault(folder, []).append(case)
+    if separate:
+        raise ValueError(f"Не найдены пары для отдельных проб: {sorted(separate)}")
+    return groups
+
+
 def prepare(root, model, full):
     """Разделить успешные примеры и одиночные пробы отказов до импорта."""
     refused = {(r["type"], r["property"], r["value"]): n
@@ -142,8 +164,11 @@ def prepare(root, model, full):
         if refused:
             raise ValueError(f"Отказы вне модели форм: {list(refused)}")
         for name, cases in groups.items():
-            base = root if name == "predefined" else root / "extra"
-            write(base / name / "src", cases, full)
+            if name == "predefined":
+                for folder, batch in predefined_sets(root / name, cases).items():
+                    write(folder / "src", batch, full)
+            else:
+                write(root / "extra" / name / "src", cases, full)
 
 
 def timed_out(root, full):

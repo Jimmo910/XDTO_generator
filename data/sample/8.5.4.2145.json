@@ -5,6 +5,20 @@
   "variants": 10133,
   "root_counts": [205, 21],
   "probe_omissions": true,
+  "panel_properties": ["RowActionsPanel", "SelectedItemsActionsPanel"],
+  "separate_children": {
+    "AutoCommandBar": ["RowActionsPanel", "SelectedItemsActionsPanel"],
+    "SearchControlAddition": ["RowActionsPanel", "SelectedItemsActionsPanel"],
+    "SearchStringAddition": ["RowActionsPanel", "SelectedItemsActionsPanel"],
+    "Table": [
+      "CalendarField", "ChartField", "CheckBoxField", "DendrogramField", "FormattedDocumentField",
+      "GanttChartField", "GeographicalSchemaField", "GraphicalSchemaField", "HTMLDocumentField",
+      "InputField", "LabelField", "PDFDocumentField", "PeriodField", "PictureField", "PlannerField",
+      "ProgressBarField", "RadioButtonField", "RepresentableDocumentField", "RowActionsPanel",
+      "SelectedItemsActionsPanel", "SpreadSheetDocumentField", "TextDocumentField", "TrackBarField"
+    ],
+    "ViewStatusAddition": ["RowActionsPanel", "SelectedItemsActionsPanel"]
+  },
   "zero_config_version_suffix": true,
   "variant_refusals": [
     {"area": "md", "type": "Configuration", "property": "CompatibilityMode", "value": "Version8_1", "action": "export",

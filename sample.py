@@ -393,6 +393,23 @@ def prove(root, data, rows):
                 raise RuntimeError(f"Не подтвердилась проверка тела формы для {probe[0]}.{probe[1]}")
 
 
+def run_predefined(root, data, full, trees):
+    """Сначала проверить выделенные наборы, затем оставшиеся пары."""
+    folder = root / "predefined"
+    pair = databases(folder, data)
+    for src in sorted(folder.glob("*/src"), key=lambda p: p.parent.name):
+        cycle(src.parent, pair, data)
+        trees.append(src.parent)
+    if (folder / "src").is_dir():
+        try:
+            cycle(folder, pair, data)
+        except subprocess.TimeoutExpired as error:
+            if "import" not in error.cmd:
+                raise
+            return sample_forms.timed_out(root, full)
+        trees.append(folder)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dst", type=Path)
@@ -425,16 +442,7 @@ def build(root, data):
     cycle(root, databases(work, data), data)
     refusal_path = run_small(root, data, model)
     trees = [root, *additional_trees(root)]
-    timed_out = None
-    folder = root / "predefined"
-    try:
-        cycle(folder, databases(folder, data), data)
-    except subprocess.TimeoutExpired as error:
-        if "import" not in error.cmd:
-            raise
-        timed_out = sample_forms.timed_out(root, full)
-    else:
-        trees.append(folder)
+    timed_out = run_predefined(root, data, full, trees)
     if versioning.sample_profile().get("zero_config_version_suffix"):
         independent_exports(root, trees, data)
     rows = check(root, trees, refusal_path, full, timed_out)
