@@ -37,13 +37,13 @@ def _child(kind, owner, folder, model, rules, state):
     return text[start:end]
 
 
-def build(root, model, rules):
+def build(root, model, rules, start):
     """По одному расширению на состояние из реестра устойчивости."""
     xml = versioning.current()
     kinds = extensions.matrix_kinds(xml) + rules["extra_kinds"]
     objects = [(kind, kind + "_Base") for kind in kinds]
     profile = extensions.load_profile()
-    for index, state in enumerate(extensions.resilience_variants(), start=len(list(root.iterdir()))):
+    for index, state in enumerate(extensions.resilience_variants(), start=start):
         src = root / f"{index:02}" / "src"
         extensions.build_extension(
             src, xml_version=xml, model=model, resilience=state, base_objects=objects,

@@ -1,5 +1,6 @@
 """Проверки сценария сборки без запуска платформы."""
 
+import json
 import tarfile
 import tempfile
 import unittest
@@ -180,3 +181,24 @@ class Sample(unittest.TestCase):
                 self.assertEqual([a.text for a in actions],
                                  [state["actionOnConfigurationObjectMissing"]] * 2)
                 self.assertIsNotNone(table.find(".//{*}ChildObjects/{*}Field"))
+
+    @patch("sample.root_specs", return_value={})
+    @patch("sample.filled_root")
+    def test_root_refusal_keeps_the_extension_and_its_number(self, fill, specs):
+        value = "Version8_1"
+        main = dict(name="Main", property="CompatibilityMode", value=value)
+        ext = dict(name="Ext", property="ConfigurationExtensionCompatibilityMode", value=value)
+        other = dict(main, name="Other", value="Version8_2_13")
+        doc = dict(cases=[main, other], extensions=[ext])
+        roots = self.write("roots/_manifest.json", json.dumps(doc)).parent
+        for case in [main, other, ext]:
+            self.write("roots/" + case["name"] + "/data", case["name"])
+        profile = dict(sample.profile_for("8.5.4.2145"), root_counts=[2, 1],
+                       cases=[0, 1], standalone=1, resilience=None)
+        with versioning.use_sample(profile):
+            sample.prepare_small(roots, self.root)
+        small = self.root / "small"
+        self.assertFalse((small / "00").exists())
+        self.assertEqual((small / "01/src/data").read_text(), "Other")
+        self.assertEqual((small / "02/src/data").read_text(), "Ext")
+        fill.assert_called_once()

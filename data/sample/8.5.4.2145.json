@@ -5,8 +5,10 @@
   "variants": 7653,
   "root_counts": [205, 21],
   "probe_omissions": true,
-  "form_refusals": [
-    {"type": "Table", "property": "RowActionsShowType", "value": "ShowAlways",
+  "variant_refusals": [
+    {"area": "md", "type": "Configuration", "property": "CompatibilityMode", "value": "Version8_1",
+     "message": "Операция невозможна, при выполнении экспорта конфигурации в XML обнаружены ошибки: Несоответствие режима совместимости информационной базы. Для изменения режима совместимости используйте платформу 1С:Предприятие версии 8.2 или 8.3."},
+    {"area": "form", "type": "Table", "property": "RowActionsShowType", "value": "ShowAlways",
      "message": "Несоответствие свойства и элемента данных XDTO: Свойство: 'RowActionsShowType'"}
   ],
   "aliases": {

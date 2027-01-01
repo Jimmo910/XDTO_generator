@@ -98,7 +98,7 @@ def digest(folder):
 
 
 def refusal_args(root):
-    rows = versioning.sample_profile().get("form_refusals", [])
+    rows = versioning.sample_profile().get("variant_refusals", [])
     if not rows:
         return []
     path = root / "refusals.csv"
@@ -107,7 +107,7 @@ def refusal_args(root):
                                 delimiter=";")
         writer.writeheader()
         for row in rows:
-            writer.writerow(dict(row, platform_version=version(), area="form"))
+            writer.writerow(dict(row, platform_version=version()))
     return ["--refusals", path]
 
 
@@ -136,6 +136,13 @@ def check(root, trees):
             row["platform_version"] != version() or row["verdict"] == "not in the source"
             for row in rows):
         raise RuntimeError("Неполный набор исходных вариантов")
+
+    def key(row):
+        return tuple(row[k] for k in ("area", "type", "property", "value"))
+
+    expected = {key(row) for row in versioning.sample_profile().get("variant_refusals", ())}
+    if expected != {key(row) for row in rows if row["verdict"] == "refused"}:
+        raise RuntimeError("Список отказов не совпал с отчётом")
     copyfile(root / "check/native/variants.csv", root / "variants.csv")
     return rows
 
@@ -240,7 +247,13 @@ def prepare_small(roots, root):
     selected = [cases[i] for i in profile["cases"]]
     specs = root_specs()
     small = root / "small"
-    for index, case in enumerate(selected + doc["extensions"] + [cases[profile["standalone"]]]):
+    refused = {(r["property"], r["value"]) for r in profile.get("variant_refusals", ())
+               if r["area"] == "md" and r["type"] == "Configuration"}
+    batch = selected + doc["extensions"] + [cases[profile["standalone"]]]
+    for index, case in enumerate(batch):
+        # Сохраняем номер пробы и при отказе в середине списка.
+        if (case["property"], case["value"]) in refused:
+            continue
         src = small / f"{index:02}" / "src"
         copytree(roots / case["name"], src)
         if index == len(selected) + len(doc["extensions"]):
@@ -256,7 +269,7 @@ def prepare_small(roots, root):
         from xgen.cases import sample_extensions
         from xgen.model.xdto import XDToModel
 
-        sample_extensions.build(small, XDToModel.from_source(version()), profile["resilience"])
+        sample_extensions.build(small, XDToModel.from_source(version()), profile["resilience"], len(batch))
 
 
 def run_small(root, data):
