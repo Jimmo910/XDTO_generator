@@ -499,7 +499,8 @@ def _cmd_coverage_variants(args) -> int:
     print("Вариантов — %d. Отчёты в %s" % (sum(counts.values()), args.dst))
     for verdict in coverage_variants.VERDICTS:
         print("%s — %d" % (verdict, counts[verdict]))
-    return int(args.strict and bool(counts["lost"] or counts["not in the source"]))
+    return int(args.strict and bool(counts["lost"] or counts["not in the source"]
+                                    or counts["empty only"]))
 
 
 def _cmd_digest(args) -> int:
@@ -788,7 +789,7 @@ def main(argv=None) -> int:
     p_variants.add_argument("--refusals", type=Path, help="CSV с отказами платформы")
     p_variants.add_argument("--dst", type=Path, default=Path("out/coverage-variants"))
     p_variants.add_argument("--strict", action="store_true",
-                            help="код 1 при потере варианта или отсутствии примера")
+                            help="код 1 при потере, отсутствии примера или только пустом значении")
     p_variants.set_defaults(func=_cmd_coverage_variants)
 
     p_digest = sub.add_parser(

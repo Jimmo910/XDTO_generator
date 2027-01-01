@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
 
 from .errors import XgenError
@@ -24,13 +25,58 @@ def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
-def _value(prop):
-    # У видимости по ролям сравниваем общее значение, без настроек ролей.
-    if len(prop):
-        prop = prop.find("{*}Common")
-        if prop is None:
-            return ""
-    return (prop.text or "").strip()
+def _normalize(root):
+    """Убрать отступы между тегами. В тексте и при xml:space="preserve" пробелы значимы."""
+    pending = [(root, "default")]
+    while pending:
+        node, inherited = pending.pop()
+        space = node.get("{http://www.w3.org/XML/1998/namespace}space", inherited)
+        if not len(node):
+            continue
+        pending.extend((child, space) for child in node)
+        if space == "preserve" or (node.text or "").strip(" \t\r\n"):
+            continue
+        if not any((child.tail or "").strip(" \t\r\n") for child in node):
+            node.text = None
+            for child in node:
+                child.tail = None
+
+
+def _equal(left, right):
+    return (left.tag == right.tag and left.attrib == right.attrib
+            and left.text == right.text and len(left) == len(right)
+            and all(a.tail == b.tail and _equal(a, b) for a, b in zip(left, right)))
+
+
+def scalar(nodes):
+    if len(nodes) == 1:
+        node = nodes[0]
+        if len(node):
+            node = node.find("{*}Common")
+        if node is not None and not len(node):
+            return node.text or ""
+    return None
+
+
+def empty(nodes):
+    return all(not (node.attrib or len(node) or node.text) for node in nodes)
+
+
+def compare(source, native):
+    """Вердикт и пример возвращённого значения. Повторные теги сравниваем по порядку."""
+    if native is None:
+        return "omitted", "Элемент вернулся без свойства"
+    if len(source) == len(native) and all(_equal(a, b) for a, b in zip(source, native)):
+        if empty(source):
+            return "empty only", "Совпало только пустое значение"
+        return "written", ""
+    if empty(native):
+        value = "пустое значение"
+    else:
+        value = "".join(ET.tostring(node, encoding="unicode") for node in native)
+        if len(value) > 300:
+            value = value[:300] + "…"
+    return "changed", "В выгрузке — " + value
 
 
 def _identity(node, name):
@@ -45,20 +91,22 @@ def _metadata(node, ns, parent=()):
         return
     identity = _identity(node, props.findtext(ns + "Name", ""))
     key = parent + ((kind, identity),)
-    yield ("md", kind, key), {_local(p.tag): _value(p) for p in props
-                              if p.tag == ns + _local(p.tag)}
+    values = defaultdict(list)
+    for prop in props:
+        if prop.tag == ns + _local(prop.tag):
+            values[_local(prop.tag)].append(prop)
+    yield ("md", kind, key), values
     for child in node.findall(ns + "ChildObjects/*"):
         yield from _metadata(child, ns, key)
 
 
-def _form(node, ns, aliases, kinds):
+def _form(node, ns, kinds):
     tag = _local(node.tag)
-    kind = aliases.get(tag, tag)
     # Числовой id при выгрузке может измениться. Имена уникальны в форме.
     identity = _identity(node, node.get("name"))
     if tag != "Form" and identity[1] is None:
         raise XgenError("У элемента формы %s нет имени или UUID" % tag)
-    props = {name: v for name, v in node.attrib.items() if name not in ("name", "id", "uuid")}
+    props = defaultdict(list)
     for child in node:
         name = _local(child.tag)
         if child.tag != ns + name:
@@ -66,15 +114,15 @@ def _form(node, ns, aliases, kinds):
         if name == "ChildItems":
             for item in child:
                 if item.tag == ns + _local(item.tag):
-                    yield from _form(item, ns, aliases, kinds)
-        elif (name in kinds or name in aliases) and ("name" in child.attrib or child.get("uuid")):
-            yield from _form(child, ns, aliases, kinds)
+                    yield from _form(item, ns, kinds)
+        elif name in kinds and ("name" in child.attrib or child.get("uuid")):
+            yield from _form(child, ns, kinds)
         else:
-            props[name] = _value(child)
-    yield ("form", kind, (tag, identity)), props
+            props[name].append(child)
+    yield ("form", tag, (tag, identity)), props
 
 
-def _read(path, aliases, kinds):
+def _read(path, kinds):
     """Чужие тела (например, большие макеты) отсекаем по корневому тегу."""
     try:
         with path.open("rb") as f:
@@ -89,8 +137,9 @@ def _read(path, aliases, kinds):
                 pass
     except ET.ParseError as error:
         raise XgenError("Ошибка XML в %s — %s" % (path, error)) from error
+    _normalize(root)
     if tag == "Form":
-        items = _form(root, ns, aliases, kinds)
+        items = _form(root, ns, kinds)
     else:
         items = (item for node in root for item in _metadata(node, ns))
     result = {}
@@ -101,7 +150,7 @@ def _read(path, aliases, kinds):
     return result
 
 
-def observations(pairs, aliases, kinds):
+def observations(pairs, kinds):
     """В памяти только текущая пара файлов. None означает потерю всего объекта."""
     for number, (source, export) in enumerate(pairs, 1):
         for folder in (source, export):
@@ -110,13 +159,13 @@ def observations(pairs, aliases, kinds):
         if source.samefile(export):
             raise XgenError("Исходный каталог и выгрузка совпадают")
         for path in _files(source):
-            original = _read(path, aliases, kinds)
+            original = _read(path, kinds)
             if not original:
                 continue
             relative = path.relative_to(source)
             target = export / relative
             try:
-                native = _read(target, aliases, kinds)
+                native = _read(target, kinds)
             except FileNotFoundError:
                 native = {}
             place = "%d/%s" % (number, relative.as_posix())

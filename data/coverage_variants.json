@@ -5,7 +5,6 @@
     "StandardAttributeDescription", "StandardTabularSectionDescription"
   ],
   "extension_only": ["ObjectBelonging", "ExtendedConfigurationObject"],
-  "form_aliases": {"ExtendedTooltip": "LabelDecoration"},
   "note": "В исходном подсчёте вместе с ExternalProperty исключали пары, которых не было ни в одном наборе при наличии объектов этого вида. Значения этих свойств остались в выборке.",
   "extra_excluded_pairs": {
     "8.3.27.2214": [
