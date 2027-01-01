@@ -14,7 +14,7 @@ from .errors import XgenError
 UNDECLARED = "omitted, default not in the model"
 VERDICTS = ("written", "empty only", "default", UNDECLARED, "changed", "lost",
             "refused", "not in the source")
-EXTRA_VERDICTS = ("not checked", "timeout")
+EXTRA_VERDICTS = ("element missing", "not checked", "timeout")
 FIELDS = ("area", "type", "property", "value")
 
 
@@ -182,7 +182,7 @@ class _Row(NamedTuple):
 def _resolve(variants, evidence, refused, declared):
     # Контроль может встретиться позже. Учитываем результат и у значения, и у пары.
     seen, controls, bare = evidence
-    priority = ("written", "empty only", "changed", "default", UNDECLARED, "lost", "not checked")
+    priority = ("written", "empty only", "changed", "default", UNDECLARED, "lost", *EXTRA_VERDICTS)
     best = {}
     proven = defaultdict(set)
     counts = defaultdict(Counter)
@@ -211,7 +211,7 @@ def _resolve(variants, evidence, refused, declared):
         if key in best:
             _, n, place, reason = best[key]
             verdict = priority[n]
-        if key in refused and verdict in ("lost", "not in the source"):
+        if key in refused and verdict in ("lost", "element missing", "not in the source"):
             verdict, place, reason = refused[key]
         matches = ",".join(sorted(proven.get(key, ())))
         if matches == "empty" and verdict != "empty only":

@@ -98,6 +98,17 @@ class Variants(unittest.TestCase):
             return {(r["type"], r["property"], r["value"]): r
                     for r in csv.DictReader(stream, delimiter=";")}
 
+    def test_missing_element_is_distinct_from_missing_property(self):
+        rows = self.complete_rows(
+            form('<InputField name="A"><Visible>true</Visible></InputField>'
+                 '<InputField name="B"><Visible>false</Visible></InputField>'),
+            form('<InputField name="B"/>'))
+        gone = rows["InputField", "Visible", "true"]
+        self.assertEqual(gone["verdict"], "element missing")
+        self.assertEqual(gone["lost_count"], "0")
+        self.assertEqual(rows["InputField", "Visible", "false"]["verdict"], "lost")
+        self.assertEqual(rows["InputField", "Visible", ""]["verdict"], "lost")
+
     def test_configuration_does_not_load_external_files(self):
         kinds = ("ExternalReport", "ExternalDataProcessor")
         self.model.kinds["MetaDataObject"] = [prop(k, k) for k in kinds]
