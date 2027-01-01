@@ -90,7 +90,9 @@ def _equal(left, right):
 
 
 def scalar(nodes):
-    if len(nodes) == 1:
+    # У полей формы одно значение может повторяться. Для сравнения XML
+    # сохраняем все вхождения, для ключа варианта берём общее значение.
+    if nodes and all(_equal(nodes[0], other) for other in nodes[1:]):
         node = nodes[0]
         if len(node):
             node = node.find("{*}Common")

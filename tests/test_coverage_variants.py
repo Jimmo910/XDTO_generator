@@ -88,6 +88,22 @@ class Variants(unittest.TestCase):
         self.assertEqual(len(index), len(rows))
         return index
 
+    def test_repeated_values_keep_the_full_sequence_for_comparison(self):
+        def field(*values):
+            tags = "".join(f"<Visible>{value}</Visible>" for value in values)
+            return form('<InputField name="A">' + tags + '</InputField>')
+
+        repeated = field("false", "false", "false")
+        self.pair(repeated, repeated)
+        self.pair(repeated, field("false"))
+        mixed = field("true", "false")
+        self.pair(mixed, mixed)
+        rows = self.count()
+        row = rows["form", "InputField", "Visible", "false"]
+        self.assertEqual(row["verdict"], "written")
+        self.assertEqual(row["changed_count"], "1")
+        self.assertEqual(rows["form", "InputField", "Visible", "true"]["verdict"], "not in the source")
+
     def test_exclusions_keep_values_and_separate_form_areas(self):
         self.pair('<MetaDataObject><Form uuid="a"><Properties><Title/></Properties></Form>'
                   '</MetaDataObject>', '<Form><Title/></Form>')
