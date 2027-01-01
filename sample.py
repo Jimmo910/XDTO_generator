@@ -14,8 +14,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from shutil import copyfile, copytree
 
+import sample_forms
+import sample_refusals
 from xgen import cli, paths, versioning
 from xgen.model import platform, versions
+from xgen.model.xdto import XDToModel
 
 VERSION = "8.3.27.2214"
 
@@ -73,7 +76,7 @@ def native(folder, db, data, action, target=None, extension=None):
         csv.writer(f, delimiter=";").writerow(
             [action, db.name, process.pid, code, round(time.monotonic() - start, 3)])
     if code:
-        raise RuntimeError(f"Ошибка ibcmd ({code}), журнал {log}")
+        raise sample_refusals.NativeError(action, code, log)
 
 
 def databases(folder, data):
@@ -133,21 +136,7 @@ def compare_exports(folder):
     return files
 
 
-def refusal_args(root):
-    rows = versioning.sample_profile().get("variant_refusals", [])
-    if not rows:
-        return []
-    path = root / "refusals.csv"
-    with path.open("x", encoding="utf-8-sig", newline="") as out:
-        writer = csv.DictWriter(out, ["platform_version", "area", "type", "property", "value", "message"],
-                                delimiter=";")
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(dict(row, platform_version=version()))
-    return ["--refusals", path]
-
-
-def check(root, trees):
+def check(root, trees, refusal_path=None):
     with (root / "files.tsv").open("x", encoding="utf-8") as report:
         for folder in trees:
             files = compare_exports(folder)
@@ -157,7 +146,7 @@ def check(root, trees):
                     raise RuntimeError(f"Неожиданный формат выгрузки в {folder}")
             for path, sha in sorted(files.items()):
                 print((folder.relative_to(root) / path).as_posix(), sha, sep="\t", file=report)
-    refusals = refusal_args(root)
+    refusals = ["--refusals", refusal_path] if refusal_path else []
     for export in ("native", "again"):
         pairs = [arg for folder in trees for arg in ("--pair", folder / "src", folder / export)]
         run("coverage-variants", "--version", version(), "--dst", root / "check" / export, *refusals, *pairs)
@@ -246,7 +235,6 @@ def fill_examples(root):
 def root_specs():
     from xgen import values
     from xgen.cases import configuration
-    from xgen.model.xdto import XDToModel
 
     model = XDToModel.from_source(version())
     with values.use_all_values(True), versioning.use_model(model):
@@ -281,12 +269,15 @@ def prepare_small(roots, root):
     selected = [cases[i] for i in profile["cases"]]
     specs = root_specs()
     small = root / "small"
-    refused = {(r["property"], r["value"]) for r in profile.get("variant_refusals", ())
+    refused = {(r["property"], r["value"]): n
+               for n, r in enumerate(profile.get("variant_refusals", ()))
                if r["area"] == "md" and r["type"] == "Configuration"}
     batch = selected + doc["extensions"] + [cases[profile["standalone"]]]
     for index, case in enumerate(batch):
         # Сохраняем номер пробы и при отказе в середине списка.
-        if (case["property"], case["value"]) in refused:
+        number = refused.get((case["property"], case["value"]))
+        if number is not None:
+            copytree(roots / case["name"], root / "refused" / str(number) / "src")
             continue
         src = small / f"{index:02}" / "src"
         copytree(roots / case["name"], src)
@@ -301,29 +292,27 @@ def prepare_small(roots, root):
 
     if profile.get("resilience"):
         from xgen.cases import sample_extensions
-        from xgen.model.xdto import XDToModel
 
         sample_extensions.build(small, XDToModel.from_source(version()), profile["resilience"], len(batch))
 
 
-def run_small(root, data):
+def run_small(root, data, model=None):
     work = root / "small-db"
     work.mkdir()
     pair = databases(work, data)
+    refused = sample_refusals.check(native, root, pair[0], data,
+                                   versioning.sample_profile().get("variant_refusals", ()))
+    if model is not None:
+        sample_refusals.composites(native, root, pair[0], data, model)
     for folder in sorted((root / "small").iterdir()):
-        xml = ET.parse(folder / "src/Configuration.xml")
-        props = xml.find("./{*}Configuration/{*}Properties")
-        extension = None
-        if props.find("{*}ConfigurationExtensionPurpose") is not None:
-            extension = props.findtext("{*}Name")
-        cycle(folder, pair, data, extension)
+        cycle(folder, pair, data, sample_refusals.extension(folder / "src"))
+    return refused
 
 
 def form_controls(root, rows, mode):
     """Одинаковые владельцы и UUID форм. Меняем только проверяемое свойство."""
     from xgen import textio, values, xmlwrite
     from xgen.commands import combine
-    from xgen.model.xdto import XDToModel
 
     dst = root / mode / "src"
     objects, probes = [], []
@@ -407,14 +396,17 @@ def build(root, data):
     fill_examples(root / "src")
     generate(root / "roots", "Configuration")
     prepare_small(root / "roots", root)
+    model = XDToModel.from_source(version())
+    full = sample_forms.complete(model)
+    sample_forms.prepare(root, model, full)
     work = root / "main"
     work.mkdir()
     cycle(root, databases(work, data), data)
-    run_small(root, data)
+    refusal_path = run_small(root, data, model)
     trees = [root, *sorted((root / "small").iterdir())]
     if versioning.sample_profile().get("zero_config_version_suffix"):
         independent_exports(root, trees, data)
-    rows = check(root, trees)
+    rows = check(root, trees, refusal_path)
     pack(root, trees)
     prove(root, data, rows)
 

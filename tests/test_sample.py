@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import sample
+import sample_refusals
 from xgen import values, versioning
 from xgen.cases import eds, form_fields, variants
 
@@ -163,21 +164,51 @@ class Sample(unittest.TestCase):
         with versioning.use("2.21"):
             self.assertTrue(form_fields._skipped_value("InputField", "QuickChoice", "auto"))
 
-    def test_only_isolated_form_value_is_refused(self):
+    def test_refusal_requires_an_import_and_its_own_error(self):
         from xgen.coverage_variants import _refusals
 
         build = "8.5.1.1621"
         key = ("form", "Table", "RowActionsShowType", "ShowAlways")
-        with versioning.use_sample(sample.profile_for(build)):
-            self.assertTrue(form_fields._skipped_value(*key[1:]))
-            self.assertFalse(form_fields._skipped_value("Table", key[2], "Auto"))
-            option, path = sample.refusal_args(self.root)
-        self.assertEqual(option, "--refusals")
-        outcome, _, message = _refusals(path, {key}, build)[key]
-        self.assertEqual(outcome, "refused")
-        self.assertIn(key[2], message)
-        self.assertEqual(_refusals(path, {key}, sample.VERSION), {})
-        self.assertEqual(sample.refusal_args(self.root), [])
+        profile = sample.profile_for(build)
+        self.write("refused/0/src/Configuration.xml",
+                   "<MetaDataObject><Configuration><Properties/></Configuration></MetaDataObject>")
+        self.write("refused/0/src/Catalogs/A/Forms/F/Ext/Form.xml",
+                   "<Form><ChildItems><Table><RowActionsShowType>ShowAlways</RowActionsShowType>"
+                   "</Table></ChildItems></Form>")
+        (self.root / "small").mkdir()
+
+        def attempt(folder, db, data, action, src=None, ext=None):
+            if action == "create":
+                return
+            self.assertEqual(action, "import")
+            self.assertEqual(src, self.root / "refused/0/src")
+            log = self.write("refused/0/import-db1.log", "[ERROR] Проба. " + message)
+            raise sample_refusals.NativeError(action, 1, log)
+
+        with versioning.use_sample(profile), patch("sample.native", side_effect=attempt) as run:
+            message = profile["variant_refusals"][0]["message"]
+            path = sample.run_small(self.root, self.root / "data")
+            run.assert_called_with(self.root / "refused/0", self.root / "small-db/db1",
+                                   self.root / "data", "import", self.root / "refused/0/src", None)
+            self.assertEqual(_refusals(path, {key}, build)[key][2], "Проба. " + message)
+            message = "Другая ошибка"
+            with self.assertRaisesRegex(RuntimeError, "Изменился отказ"):
+                sample_refusals.check(attempt, self.root, None, None, profile["variant_refusals"])
+            with self.assertRaisesRegex(RuntimeError, "приняла"):
+                sample_refusals.check(lambda *args: None, self.root, None, None, profile["variant_refusals"])
+
+    @patch("sample.native")
+    def test_export_refusal_needs_successful_import(self, native):
+        row = sample.profile_for("8.5.4.2145")["variant_refusals"][0]
+        self.write("src/Configuration.xml",
+                   "<MetaDataObject><Configuration><Properties/></Configuration></MetaDataObject>")
+        log = self.write("export-db.log", "[ERROR] " + row["message"])
+        native.side_effect = [None, sample_refusals.NativeError("export", 1, log)]
+        sample_refusals.try_one(native, self.root, None, None, row)
+        self.assertEqual([c.args[3] for c in native.call_args_list], ["import", "export"])
+        native.side_effect = sample_refusals.NativeError("import", 1, log)
+        with self.assertRaises(sample_refusals.NativeError):
+            sample_refusals.try_one(native, self.root, None, None, row)
 
     def test_unknown_build_never_runs_platform(self):
         with patch("sys.argv", ["sample.py", str(self.root), "--data", "data",
@@ -242,6 +273,7 @@ class Sample(unittest.TestCase):
             sample.prepare_small(roots, self.root)
         small = self.root / "small"
         self.assertFalse((small / "00").exists())
+        self.assertEqual((self.root / "refused/0/src/data").read_text(), "Main")
         self.assertEqual((small / "01/src/data").read_text(), "Other")
         self.assertEqual((small / "02/src/data").read_text(), "Ext")
         fill.assert_called_once()
