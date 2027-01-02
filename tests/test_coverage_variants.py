@@ -282,6 +282,18 @@ class Variants(unittest.TestCase):
                     rows = self.complete_rows(config("One"), config("One"))
                     self.assertEqual(rows["Configuration", "Template", ""]["verdict"], expected)
 
+    def test_external_companions_follow_registry_without_main_file(self):
+        from xgen.bodies import files
+        from xgen.variant_xml import _external
+
+        (self.root / "Ext").mkdir()
+        (self.root / "Ext/extra.txt").write_bytes(b"body")
+        props = {"Rights": []}
+        patterns = files.settings()["external"]["companions"]["patterns"]
+        with patch.dict(patterns, {"Ext/Rights.xml": "Ext/*.txt"}):
+            _external(self.root, ["Rights"], props)
+        self.assertEqual([p.get("path") for p in props["Rights"]], ["Ext/extra.txt"])
+
     def test_external_paths_are_sorted_unique_and_keep_partial_pictures(self):
         from xgen.variant_xml import _external
 

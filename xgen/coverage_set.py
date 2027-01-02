@@ -67,15 +67,6 @@ PROPERTY_FILES = {
 }
 
 
-# Состав этих файлов зависит от языков, типа макета и наличия модуля.
-# При сравнении выгрузок учитываем их вместе с основным файлом.
-COMPANIONS = {
-    "Ext/Help.xml": "Ext/Help/*.html",
-    "Ext/Template.xml": "Ext/Template/*.html",
-    "Ext/Form.xml": "Ext/Form/Module.bsl",
-}
-
-
 def collections() -> dict[str, str]:
     path = paths.DATA / "kinds" / "collections.json"
     return json.loads(path.read_text(encoding="utf-8"))["collections"]
@@ -94,21 +85,33 @@ def _markers(object_xml: Path) -> dict:
         return {}
 
 
-def _expected_groups(property_name: str) -> tuple[tuple[str, ...], ...]:
+def _expected_groups(property_name: str,
+                     folder: Path | None = None) -> tuple[tuple[str, ...], ...]:
+    """При сравнении выгрузок добавляем файлы, найденные по маске."""
     if property_name.endswith("Module"):
         return (("Ext/%s.bsl" % property_name,),)
     groups = PROPERTY_FILES.get(property_name, ())
     if property_name == "Template":
         # Табличный документ пишет Template.xml вне реестра. Страницы
-        # HTML берём через COMPANIONS для всех языков выгрузки.
+        # HTML берём по маске для всех языков выгрузки.
         formats = dict.fromkeys(groups)
         for entry in templates.registry()["types"].values():
             files = entry.get("files", (entry,))
             group = tuple(f["path"] for f in files if f.get("mode") != "html")
             if group:
                 formats[group] = None
-        return tuple(formats)
-    return groups
+        groups = tuple(formats)
+    if folder is None:
+        return groups
+    patterns = body_files.settings()["external"]["companions"]["patterns"]
+    result = []
+    for group in groups:
+        pattern = patterns.get(group[0])
+        if pattern:
+            group += tuple(sorted(p.relative_to(folder).as_posix()
+                                  for p in folder.glob(pattern)))
+        result.append(group)
+    return tuple(result)
 
 
 def _expected_files(property_name: str) -> tuple[str, ...]:

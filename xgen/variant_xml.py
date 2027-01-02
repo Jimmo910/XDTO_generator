@@ -180,17 +180,14 @@ def _standard(node, parent):
 
 def _external(folder, names, props):
     """Сопоставить одноимённые внешние файлы по пути и SHA-256."""
-    from .coverage_set import COMPANIONS, _expected_groups
+    from .coverage_set import _expected_groups
 
     if not names or not (folder / "Ext").is_dir():
         return
     for name in dict.fromkeys(names):
         files = set()
-        for group in _expected_groups(name):
+        for group in _expected_groups(name, folder):
             files.update(folder / path for path in group)
-            pattern = COMPANIONS.get(group[0])
-            if pattern:
-                files.update(folder.glob(pattern))
         if name == "Template":
             # Проверяем и MXL, хотя сам генератор пишет таблицы в XML.
             files.add(folder / "Ext/Template.mxl")
