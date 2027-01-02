@@ -184,19 +184,21 @@ def _external(folder, names, props):
 
     if not names or not (folder / "Ext").is_dir():
         return
-    for name in names:
+    for name in dict.fromkeys(names):
+        files = set()
         for group in _expected_groups(name):
-            files = [folder / path for path in group]
-            if not all(p.is_file() for p in files):
-                continue
+            files.update(folder / path for path in group)
             pattern = COMPANIONS.get(group[0])
             if pattern:
-                files.extend(sorted(p for p in folder.glob(pattern) if p.is_file()))
-            for path in files:
+                files.update(folder.glob(pattern))
+        if name == "Template":
+            # Проверяем и MXL, хотя сам генератор пишет таблицы в XML.
+            files.add(folder / "Ext/Template.mxl")
+        for path in sorted(files, key=lambda p: p.as_posix()):
+            if path.is_file():
                 item = ET.Element(name, path=path.relative_to(folder).as_posix())
                 item.text = hashlib.sha256(path.read_bytes()).hexdigest()
                 props[name].append(item)
-            break
 
 
 def _metadata(node, ns, parent=(), bodies=None, folder=None):

@@ -25,7 +25,7 @@ from pathlib import Path
 from xml.sax.saxutils import unescape
 
 from . import paths
-from .bodies import files as body_files
+from .bodies import files as body_files, templates
 from .proof import digest
 
 MARKER = re.compile(r"<v8:content>(\{.*?\})</v8:content>", re.S)
@@ -97,7 +97,18 @@ def _markers(object_xml: Path) -> dict:
 def _expected_groups(property_name: str) -> tuple[tuple[str, ...], ...]:
     if property_name.endswith("Module"):
         return (("Ext/%s.bsl" % property_name,),)
-    return PROPERTY_FILES.get(property_name, ())
+    groups = PROPERTY_FILES.get(property_name, ())
+    if property_name == "Template":
+        # Табличный документ пишет Template.xml вне реестра. Страницы
+        # HTML берём через COMPANIONS для всех языков выгрузки.
+        formats = dict.fromkeys(groups)
+        for entry in templates.registry()["types"].values():
+            files = entry.get("files", (entry,))
+            group = tuple(f["path"] for f in files if f.get("mode") != "html")
+            if group:
+                formats[group] = None
+        return tuple(formats)
+    return groups
 
 
 def _expected_files(property_name: str) -> tuple[str, ...]:

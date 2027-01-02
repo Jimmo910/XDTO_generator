@@ -266,6 +266,35 @@ class Variants(unittest.TestCase):
                 for name in ("Template", "Form"):
                     self.assertEqual(rows["Configuration", name, ""]["verdict"], "changed")
 
+    def test_template_formats_are_compared_together_and_separately(self):
+        self.model.kinds["Configuration"].append(prop("Template", "ExternalProperty"))
+        for suffix in ("bin", "txt", "mxl"):
+            for expected in ("written", "changed", "lost"):
+                with self.subTest(suffix=suffix, expected=expected):
+                    for side in ("src", "export"):
+                        ext = self.root / side / "sample/Ext"
+                        ext.mkdir(parents=True)
+                        if expected == "changed":
+                            (ext / "Template.xml").write_text("<Body/>")
+                        if side == "src" or expected != "lost":
+                            data = side.encode() if expected == "changed" else b"same"
+                            (ext / ("Template." + suffix)).write_bytes(data)
+                    rows = self.complete_rows(config("One"), config("One"))
+                    self.assertEqual(rows["Configuration", "Template", ""]["verdict"], expected)
+
+    def test_external_paths_are_sorted_unique_and_keep_partial_pictures(self):
+        from xgen.variant_xml import _external
+
+        paths = ["Ext/Template.bin", "Ext/Template.txt", "Ext/Template.xml",
+                 "Ext/Template/en.html", "Ext/Template/ru.html"]
+        for path in reversed(paths + ["Ext/Picture.xml"]):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_bytes(b"body")
+        props = {"Template": [], "Picture": []}
+        _external(self.root, ["Template", "Picture", "Template"], props)
+        self.assertEqual([p.get("path") for p in props["Template"]], paths)
+        self.assertEqual([p.get("path") for p in props["Picture"]], ["Ext/Picture.xml"])
+
     def test_repeated_values_keep_the_full_sequence_for_comparison(self):
         def field(*values):
             tags = "".join(f"<Visible>{value}</Visible>" for value in values)
