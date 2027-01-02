@@ -129,7 +129,8 @@ def _observe(variants, observations, booleans, replacements):
             if status == "written" and key[-1]:
                 controls[prop][value] = min(place, controls[prop].get(value, place))
             known = (status == "changed" and key in replacements
-                     and len(returned) == 1 and not len(nodes[0]) and not len(returned[0])
+                     and len(nodes) == len(returned) == 1
+                     and not len(nodes[0]) and not len(returned[0])
                      and nodes[0].attrib == returned[0].attrib
                      and returned[0].text == replacements[key])
             result = status, variant_xml.empty(nodes), known

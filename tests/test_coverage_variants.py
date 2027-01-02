@@ -615,6 +615,17 @@ class Variants(unittest.TestCase):
                              ("written", "1", "2"))
             self.assertIn("4/sample.xml", row["first_difference"])
 
+    def test_strict_rejects_known_replacement_that_drops_a_repeated_tag(self):
+        self.only_root("Mode", "Mode")
+        rule = {"kinds": ["Form"], "property": "Mode", "values": {"One": "Two"}}
+        observations = [{"platform_version": "8.3.27.2214", "changed": [rule]}]
+        second = "<Form><Mode>Two</Mode></Form>"
+        self.pair("<Form><Mode>One</Mode><Mode>One</Mode></Form>", second)
+        self.pair(second, second)
+        with patch.dict(form_model.profile()["cases"], export_observations=observations):
+            row = self.count("--strict", code=1)["form", "Form", "Mode", "One"]
+        self.assertEqual((row["verdict"], row["known_changes"]), ("changed", "0"))
+
     def test_strict_single_property_and_missing_model_default(self):
         self.only_root("Mode", "Mode")
         first, second = "<Form><Mode>One</Mode></Form>", "<Form><Mode>Two</Mode></Form>"
